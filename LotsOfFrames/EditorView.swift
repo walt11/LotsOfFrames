@@ -18,6 +18,7 @@ struct EditorView: View {
     @State private var importing = false
     @State private var exporting = false
     @State private var share: ShareFile?
+    @State private var sharedExportURL: URL?
     @State private var pendingText: CollageLayer?
     @AppStorage("showCanvasGrid") private var showCanvasGrid = false
     @State private var fullScreenCanvas = false
@@ -36,7 +37,9 @@ struct EditorView: View {
             VStack(spacing: 0) {
                 if !fullScreenCanvas { header }
                 GeometryReader { proxy in
-                    let canvasWidth = max(1, min(proxy.size.width - 36, fullScreenCanvas ? proxy.size.width : 650, (proxy.size.height - 90) * studio.collage.canvasRatio))
+                    // Full screen drops the side margins so the canvas grows on iPhone too.
+                    let margin: CGFloat = fullScreenCanvas ? 8 : 36
+                    let canvasWidth = max(1, min(proxy.size.width - margin, fullScreenCanvas ? proxy.size.width : 650, (proxy.size.height - 90) * studio.collage.canvasRatio))
                     VStack(spacing: 10) {
                         HStack(spacing: 4) {
                             if !fullScreenCanvas && canvasWidth > 360 { Label("YOUR CANVAS", systemImage: "square.dashed").font(.system(size: 10, weight: .semibold, design: .monospaced)).tracking(2).lineLimit(1).minimumScaleFactor(0.7) }
@@ -67,7 +70,7 @@ struct EditorView: View {
                             }.accessibilityLabel("Canvas settings")
                         }.foregroundStyle(.secondary).frame(width: canvasWidth)
                         ZStack {
-                            CanvasView(collage: $studio.collage, selected: $studio.selected, showGrid: showCanvasGrid, editLayer: { sheet = .selection }, choosePhoto: { id in
+                            CanvasView(collage: $studio.collage, selected: $studio.selected, showGrid: showCanvasGrid, editLayer: { sheet = .selection }, beginEdit: studio.beginEdit, choosePhoto: { id in
                                 framePhotoTarget = id; studio.selected = id; choosingFramePhoto = true
                             })
                             if studio.collage.layers.isEmpty && studio.collage.homeScreenGuide == nil {
@@ -87,7 +90,7 @@ struct EditorView: View {
                             Text(studio.selected == nil ? "Tap to select · double-tap to edit" : "Drag to move · use corner handles to resize & rotate")
                         }.font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7).frame(width: canvasWidth)
                         Spacer(minLength: 0)
-                    }.padding(.horizontal, 18).padding(.top, 10).frame(maxWidth: .infinity)
+                    }.padding(.horizontal, margin / 2).padding(.top, 10).frame(maxWidth: .infinity)
                 }
                 if !fullScreenCanvas { controls }
             }
@@ -259,7 +262,7 @@ struct EditorView: View {
                 } label: { toolLabel("Text", "textformat") }.accessibilityLabel("Add text")
                 Button { sheet = .objects } label: { toolLabel("Stickers", "sparkles") }.accessibilityLabel("Add stickers")
                 Button { sheet = .layers } label: { toolLabel("Layers", "square.3.layers.3d") }
-                Button { studio.save(final: true); dismiss() } label: { toolLabel("Projects", "folder") }
+                Button { if studio.save(final: true) { dismiss() } } label: { toolLabel("Projects", "folder") }
                     .accessibilityLabel("Projects")
 
             }
@@ -478,6 +481,7 @@ struct EditorView: View {
                     removeExportedFiles()
                     let url = FileManager.default.temporaryDirectory.appending(path: "LotsOfFrames-\(UUID().uuidString.prefix(8)).\(jpeg ? "jpg" : "png")")
                     try data.write(to: url, options: .atomic)
+                    sharedExportURL = url
                     share = ShareFile(url: url)
                 }
             } catch { studio.message = "Export failed. \(error.localizedDescription)" }
@@ -488,11 +492,8 @@ struct EditorView: View {
 extension EditorView {
     /// Deletes shared export files once the share sheet closes.
     fileprivate func removeExportedFiles() {
-        let fm = FileManager.default
-        for file in (try? fm.contentsOfDirectory(at: fm.temporaryDirectory, includingPropertiesForKeys: nil)) ?? []
-        where file.lastPathComponent.hasPrefix("LotsOfFrames-") {
-            try? fm.removeItem(at: file)
-        }
+        if let url = sharedExportURL { try? FileManager.default.removeItem(at: url) }
+        sharedExportURL = nil
     }
 }
 

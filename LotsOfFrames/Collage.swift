@@ -178,6 +178,8 @@ final class Studio: ObservableObject {
         redoHistory.removeAll()
     }
     /// Applies a canvas-wide change as one undoable step that also restores background and size.
+    /// Starts a new undo step, so separate gestures never merge even when they follow quickly.
+    func beginEdit() { lastEdit = .distantPast }
     func replaceCanvas(coalescing: Bool = false, _ update: (inout Collage) -> Void) {
         let previous = collage
         if !coalescing { lastEdit = .distantPast }
@@ -199,7 +201,15 @@ final class Studio: ObservableObject {
     }
     private func restore(_ entry: HistoryEntry) {
         restoring = true
-        if entry.restoresCanvas { collage = entry.collage }
+        if entry.restoresCanvas {
+            var restored = entry.collage
+            if let current = collage.homeScreenGuide, let previous = restored.homeScreenGuide,
+               current.screenshot == previous.screenshot, current.screenshotFile == previous.screenshotFile {
+                restored.homeScreenGuide?.visible = current.visible
+                restored.homeScreenGuide?.opacity = current.opacity
+            }
+            collage = restored
+        }
         else {
             // Keep canvas settings and editing guides at their current values.
             var updated = collage
@@ -271,8 +281,8 @@ final class Studio: ObservableObject {
         }
     }
     /// Saves the project. A final save (leaving the editor or the app) also refreshes the Projects thumbnail.
-    func save(final: Bool = false) {
-        guard !ProcessInfo.processInfo.arguments.contains("--uitesting"), var project else { return }
+    @discardableResult func save(final: Bool = false) -> Bool {
+        guard !ProcessInfo.processInfo.arguments.contains("--uitesting"), var project else { return true }
         pendingSave?.cancel()
         do {
             if project.collage != collage {
@@ -286,7 +296,8 @@ final class Studio: ObservableObject {
                 thumbnailStale = false
             }
         }
-        catch { message = "Could not save this project. \(error.localizedDescription)" }
+        catch { message = "Could not save this project. \(error.localizedDescription)"; return false }
+        return true
     }
     private var thumbnailStale = false
     func moveSelected(toFront: Bool) {
@@ -419,13 +430,21 @@ struct SavedTemplate: Identifiable, Codable {
 /// Content-addressed names for photo files, so unchanged photos are written to disk once.
 enum PhotoFileName {
     nonisolated(unsafe) private static var cache: [Int: [(Data, String)]] = [:]
+    nonisolated(unsafe) private static var cachedBytes = 0
+    nonisolated(unsafe) private static var cachedEntries = 0
     private static let lock = NSLock()
     static func name(for data: Data) -> String {
         lock.lock(); defer { lock.unlock() }
         if let match = cache[data.count]?.first(where: { $0.0 == data }) { return match.1 }
         let name = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() + ".img"
-        cache[data.count, default: []].append((data, name))
-        if cache.count > 200 { cache.removeAll() }
+        let byteLimit = 16 * 1024 * 1024
+        if data.count <= byteLimit {
+            if cachedBytes + data.count > byteLimit || cachedEntries >= 200 {
+                cache.removeAll(); cachedBytes = 0; cachedEntries = 0
+            }
+            cache[data.count, default: []].append((data, name))
+            cachedBytes += data.count; cachedEntries += 1
+        }
         return name
     }
 }

@@ -49,17 +49,20 @@ struct CollageProject: Identifiable, Codable {
         var project = try JSONDecoder().decode(CollageProject.self, from: Data(contentsOf: url))
         guard photos else { return project }
         let folder = project.assetsDirectory
-        func read(_ name: String?) -> Data? { name.flatMap { try? Data(contentsOf: folder.appending(path: $0)) } }
+        func read(_ name: String?) throws -> Data? {
+            guard let name else { return nil }
+            return try Data(contentsOf: folder.appending(path: name))
+        }
         for index in project.collage.layers.indices {
-            if project.collage.layers[index].photo == nil, let data = read(project.collage.layers[index].photoFile) {
+            if project.collage.layers[index].photo == nil, let data = try read(project.collage.layers[index].photoFile) {
                 project.collage.layers[index].photo = data
             }
             project.collage.layers[index].photoFile = nil
         }
-        if project.collage.backgroundPhoto == nil { project.collage.backgroundPhoto = read(project.collage.backgroundPhotoFile) }
+        if project.collage.backgroundPhoto == nil { project.collage.backgroundPhoto = try read(project.collage.backgroundPhotoFile) }
         project.collage.backgroundPhotoFile = nil
         if let guide = project.collage.homeScreenGuide {
-            if guide.screenshot.isEmpty, let data = read(guide.screenshotFile) { project.collage.homeScreenGuide?.screenshot = data }
+            if guide.screenshot.isEmpty, let data = try read(guide.screenshotFile) { project.collage.homeScreenGuide?.screenshot = data }
             project.collage.homeScreenGuide?.screenshotFile = nil
         }
         return project
@@ -70,7 +73,7 @@ struct CollageProject: Identifiable, Codable {
         try? fm.removeItem(at: assetsDirectory)
     }
     @MainActor func saveThumbnail() throws {
-        let width: CGFloat = 400
+        let width: CGFloat = 400 * min(1, collage.canvasRatio)
         let renderer = ImageRenderer(content: CanvasView(collage: .constant(collage), selected: .constant(nil), editing: false)
             .frame(width: width, height: (width / collage.canvasRatio).rounded()))
         renderer.scale = 2

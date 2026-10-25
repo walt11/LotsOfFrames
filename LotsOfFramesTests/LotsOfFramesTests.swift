@@ -533,4 +533,51 @@ final class LotsOfFramesTests: XCTestCase {
         XCTAssertNil(saved.layout.backgroundPhoto)
         XCTAssertEqual(saved.layout.backdrop, .color)
     }
+    func testMissingProjectAssetsDoNotSilentlyBecomeEmptyPhotos() throws {
+        for asset in 0..<3 {
+            var collage = Collage()
+            _ = collage.addPhoto(Data([1]))
+            collage.backgroundPhoto = Data([2])
+            collage.homeScreenGuide = HomeScreenGuide(screenshot: Data([3]), size: WallpaperSize())
+            let project = CollageProject(name: "Missing asset", collage: collage)
+            defer { try? project.delete() }
+            try project.save()
+            let metadata = try CollageProject.load(from: project.url, photos: false)
+            let names = [metadata.collage.layers[0].photoFile, metadata.collage.backgroundPhotoFile,
+                         metadata.collage.homeScreenGuide?.screenshotFile]
+            let original = try Data(contentsOf: project.url)
+            try FileManager.default.removeItem(at: project.assetsDirectory.appending(path: try XCTUnwrap(names[asset])))
+            XCTAssertThrowsError(try CollageProject.load(from: project.url))
+            XCTAssertEqual(try Data(contentsOf: project.url), original)
+            XCTAssertNoThrow(try CollageProject.load(from: project.url, photos: false))
+        }
+    }
+    @MainActor func testSaveFailureKeepsEditsAvailableForRetry() throws {
+        let project = CollageProject(name: "Save retry", collage: Collage())
+        try project.save()
+        defer { try? project.delete() }
+        let studio = Studio(project: project)
+        studio.collage.layers.append(CollageLayer(text: "Keep these edits"))
+        try FileManager.default.removeItem(at: project.assetsDirectory)
+        try Data([0]).write(to: project.assetsDirectory)
+        XCTAssertFalse(studio.save(final: true))
+        XCTAssertNotNil(studio.message)
+        XCTAssertEqual(studio.collage.layers.last?.text, "Keep these edits")
+        try FileManager.default.removeItem(at: project.assetsDirectory)
+        XCTAssertTrue(studio.save(final: true))
+        XCTAssertEqual(try CollageProject.load(from: project.url).collage.layers.last?.text, "Keep these edits")
+    }
+    @MainActor func testCanvasUndoKeepsGuideDisplayPreferences() {
+        let studio = Studio()
+        studio.collage.homeScreenGuide = HomeScreenGuide(screenshot: Data([1]), size: WallpaperSize())
+        studio.replaceCanvas { $0.changeCanvas(to: .square) }
+        studio.collage.homeScreenGuide?.visible = false
+        studio.collage.homeScreenGuide?.opacity = 0.2
+        studio.undo()
+        XCTAssertEqual(studio.collage.homeScreenGuide?.visible, false)
+        XCTAssertEqual(studio.collage.homeScreenGuide?.opacity, 0.2)
+        studio.redo()
+        XCTAssertEqual(studio.collage.homeScreenGuide?.visible, false)
+    }
+
 }

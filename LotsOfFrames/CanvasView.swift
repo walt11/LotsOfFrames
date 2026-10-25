@@ -7,9 +7,12 @@ struct CanvasView: View {
     var focusedLayer: UUID? = nil
     var showGrid = false
     var editLayer: (() -> Void)? = nil
+    /// Called when a gesture starts so it becomes its own undo step.
+    var beginEdit: (() -> Void)? = nil
     var choosePhoto: ((UUID) -> Void)? = nil
     @State private var snapGuides = SnapGuides()
     @State private var pinchStart: CollageLayer?
+    @State private var rotationStart: CollageLayer?
     private var selectedIndex: Int? { collage.layers.firstIndex { $0.id == selected } }
     var body: some View {
         GeometryReader { proxy in
@@ -33,18 +36,18 @@ struct CanvasView: View {
                     // Pinch or twist on empty canvas to resize or rotate the selected layer, which helps with small stickers.
                     .gesture(MagnifyGesture().onChanged { value in
                         guard let index = selectedIndex else { return }
-                        if pinchStart == nil { pinchStart = collage.layers[index] }
-                        guard let start = pinchStart else { return }
+                        if pinchStart == nil { pinchStart = collage.layers[index]; beginEdit?() }
+                        guard let start = pinchStart, start.id == selected else { return }
                         var updated = start; updated.resize(by: value.magnification)
                         collage.layers[index].width = updated.width; collage.layers[index].fontSize = updated.fontSize
                     }.onEnded { _ in pinchStart = nil }.simultaneously(with: RotateGesture().onChanged { value in
                         guard let index = selectedIndex else { return }
-                        if pinchStart == nil { pinchStart = collage.layers[index] }
-                        guard let start = pinchStart else { return }
+                        if rotationStart == nil { rotationStart = collage.layers[index]; if pinchStart == nil { beginEdit?() } }
+                        guard let start = rotationStart, start.id == selected else { return }
                         collage.layers[index].angle = start.angle + value.rotation.degrees
-                    }.onEnded { _ in pinchStart = nil }), including: editing && selected != nil ? .all : .none)
+                    }.onEnded { _ in rotationStart = nil }), including: editing && selected != nil ? .all : .none)
                 ForEach($collage.layers) { $layer in
-                    LayerView(layer: $layer, canvas: size, selected: editing && selected == layer.id, editing: editing, edit: editLayer, snap: { snapGuides = $0 }) {
+                    LayerView(layer: $layer, canvas: size, selected: editing && selected == layer.id, editing: editing, edit: editLayer, beginEdit: beginEdit, snap: { snapGuides = $0 }) {
                         selected = layer.id
                     }
                     .saturation(focusedLayer == nil || focusedLayer == layer.id ? 1 : 0)
@@ -95,6 +98,7 @@ struct CanvasView: View {
             .clipped()
         }
         .aspectRatio(collage.canvasRatio, contentMode: .fit)
+        .onChange(of: selected) { _, _ in pinchStart = nil; rotationStart = nil }
         .allowsHitTesting(editing)
     }
     @ViewBuilder private var background: some View {
@@ -118,6 +122,7 @@ struct LayerView: View {
     let editing: Bool
     var edit: (() -> Void)? = nil
     /// Reports which center lines the layer is snapped to while it is dragged.
+    var beginEdit: (() -> Void)? = nil
     var snap: ((SnapGuides) -> Void)? = nil
     let select: () -> Void
     @State private var manipulationStart: CollageLayer?
@@ -137,6 +142,8 @@ struct LayerView: View {
             .accessibilityValue("Position \(Int(layer.x * 100)), \(Int(layer.y * 100)); size \(Int(layer.width * 100)); rotation \(Int(layer.angle))")
             .accessibilityHint("Drag to move. Double tap to edit. Select to show resize and rotate handles.")
             .accessibilityAddTraits(.isButton)
+            // Matches the hint: activating a layer with VoiceOver opens its editor.
+            .accessibilityAction { if editing { select(); edit?() } }
             .overlay {
                 if selected {
                     RoundedRectangle(cornerRadius: 4).stroke(Color.accentColor, lineWidth: 1.5)
@@ -169,11 +176,11 @@ struct LayerView: View {
             .simultaneousGesture(MagnifyGesture()
                 .updating($zoom) { value, state, _ in state = value.magnification }
                 .onChanged { _ in if !selected { select() } }
-                .onEnded { layer.resize(by: $0.magnification) }, including: editing ? .all : .none)
+                .onEnded { beginEdit?(); layer.resize(by: $0.magnification) }, including: editing ? .all : .none)
             .simultaneousGesture(RotateGesture()
                 .updating($rotation) { value, state, _ in state = value.rotation }
                 .onChanged { _ in if !selected { select() } }
-                .onEnded { layer.angle += $0.rotation.degrees }, including: editing ? .all : .none)
+                .onEnded { beginEdit?(); layer.angle += $0.rotation.degrees }, including: editing ? .all : .none)
     }
     private func localPoint(_ point: CGPoint, for original: CollageLayer) -> CGPoint {
         let x = point.x - original.x * canvas.width, y = point.y - original.y * canvas.height
@@ -188,6 +195,7 @@ struct LayerView: View {
             .onChanged { value in
                 if manipulationStart == nil {
                     manipulationStart = layer; startSize = measuredSize; manipulation = .move
+                    beginEdit?()
                     let point = localPoint(value.startLocation, for: layer)
                     if selected && near(point, x: startSize.width / 2, y: startSize.height / 2) { manipulation = .resize }
                     else if selected && near(point, x: startSize.width / 2, y: -startSize.height / 2) { manipulation = .rotate }
