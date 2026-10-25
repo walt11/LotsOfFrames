@@ -1,0 +1,13 @@
+.DS_Store
+DerivedData/
+*.xcuserstate
+xcuserdata/
+*.xcresult
+
+*.ipa
+*.xcarchive/
+*.p8
+.env
+.env.*
+.appstoreconnect.env
+build/
