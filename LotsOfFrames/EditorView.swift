@@ -25,6 +25,9 @@ struct EditorView: View {
     @State private var reset = false
     @State private var namingTemplate = false
     @State private var templateName = ""
+    @AppStorage("exportJPEG") private var exportJPEG = false
+    /// Set when an export was requested while frames are still empty; true means Save to Photos.
+    @State private var emptyFrameExport: Bool?
     enum Panel: String, Identifiable { case background, selection, layers, templates, objects, homeGuide; var id: String { rawValue } }
     struct ShareFile: Identifiable { let id = UUID(); let url: URL }
     private let paper = Color(red: 0.97, green: 0.96, blue: 0.93)
@@ -56,7 +59,7 @@ struct EditorView: View {
                             }
                             Spacer()
                             Menu {
-                                Button("Background…", systemImage: "circle.lefthalf.filled") { sheet = .background }
+                                Button("Background & size…", systemImage: "circle.lefthalf.filled") { sheet = .background }
                                 Button("Templates…", systemImage: "square.grid.2x2") { sheet = .templates }
                                 Button("Home Screen screenshot…", systemImage: "iphone") { sheet = .homeGuide }
                             } label: {
@@ -88,15 +91,16 @@ struct EditorView: View {
                 }
                 if !fullScreenCanvas { controls }
             }
-            .background(paper)
-            .ignoresSafeArea(.container, edges: fullScreenCanvas ? [] : .bottom)
+            .background(paper.ignoresSafeArea())
             .preferredColorScheme(.light)
             .toolbar(.hidden, for: .navigationBar)
             .sheet(item: $sheet) { panel in
                 NavigationStack {
                     Group {
                         switch panel {
-                        case .homeGuide: HomeGuideEditor(collage:$studio.collage)
+                        case .homeGuide: HomeGuideEditor(collage:$studio.collage) { guide in
+                            studio.replaceCanvas { $0.applyHomeGuide(guide) }
+                        }
                         case .background: backgroundPanel
                         case .selection: selectionPanel
                         case .layers: layersPanel
@@ -124,7 +128,14 @@ struct EditorView: View {
                     } catch { studio.message = error.localizedDescription }
                 }
             }
-            .sheet(item: $share) { ActivitySheet(url: $0.url) }
+            .sheet(item: $share, onDismiss: removeExportedFiles) { ActivitySheet(url: $0.url) }
+            .alert(emptyFrameTitle, isPresented: Binding(get: { emptyFrameExport != nil }, set: { if !$0 { emptyFrameExport = nil } })) {
+                Button("Export without empty frames") {
+                    if let saveToPhotos = emptyFrameExport { export(saveToPhotos: saveToPhotos, skipEmptyFrames: true) }
+                    emptyFrameExport = nil
+                }
+                Button("Cancel", role: .cancel) { emptyFrameExport = nil }
+            } message: { Text("Empty frames are left out of the exported image. Your project keeps them so you can fill them later.") }
             .alert("LotsOfFrames", isPresented: Binding(get: { studio.message != nil }, set: { if !$0 { studio.message = nil } })) {
                 Button("OK") { studio.message = nil }
             } message: { Text(studio.message ?? "") }
@@ -152,12 +163,9 @@ struct EditorView: View {
                     } catch { studio.message = error.localizedDescription }
                 }
             }
-            .onChange(of: studio.collage.format) { _, format in
-                if format == .wallpaper && studio.collage.wallpaper == nil { studio.collage.wallpaper = .thisDevice }
-            }
             .onChange(of: studio.collage) { _, _ in studio.scheduleSave() }
-            .onDisappear { studio.save() }
-            .onChange(of: scenePhase) { _, phase in if phase != .active { studio.save() } }
+            .onDisappear { studio.save(final: true) }
+            .onChange(of: scenePhase) { _, phase in if phase != .active { studio.save(final: true) } }
         }
     }
     private var header: some View {
@@ -174,6 +182,10 @@ struct EditorView: View {
             Menu {
                 Button("Share image", systemImage: "square.and.arrow.up") { export(saveToPhotos: false) }
                 Button("Save to Photos", systemImage: "square.and.arrow.down") { export(saveToPhotos: true) }
+                Picker("File format", selection: $exportJPEG) {
+                    Text("PNG · best quality").tag(false)
+                    Text("JPEG · smaller file").tag(true)
+                }.pickerStyle(.menu)
                 Divider()
                 Button("Blank slate", systemImage: "arrow.counterclockwise", role: .destructive) { reset = true }
             } label: {
@@ -186,7 +198,7 @@ struct EditorView: View {
     }
     private var controls: some View {
         VStack(spacing: 2) {
-            if let selectedLayer = studio.collage.layers.first(where: { $0.id == studio.selected && !$0.isLocked }) {
+            if let selectedLayer = studio.collage.layers.first(where: { $0.id == studio.selected }) {
                 Button {
                     withAnimation(.easeInOut(duration: 0.2)) { showPositionSliders.toggle() }
                 } label: {
@@ -247,15 +259,17 @@ struct EditorView: View {
                 } label: { toolLabel("Text", "textformat") }.accessibilityLabel("Add text")
                 Button { sheet = .objects } label: { toolLabel("Stickers", "sparkles") }.accessibilityLabel("Add stickers")
                 Button { sheet = .layers } label: { toolLabel("Layers", "square.3.layers.3d") }
-                Button { studio.save(); dismiss() } label: { toolLabel("Projects", "folder") }
+                Button { studio.save(final: true); dismiss() } label: { toolLabel("Projects", "folder") }
                     .accessibilityLabel("Projects")
 
             }
             .buttonStyle(.plain)
             .foregroundStyle(.primary)
-            .padding(.top, 8).padding(.bottom, 16)
+            .padding(.top, 8).padding(.bottom, 6)
         }.padding(.horizontal, 16).padding(.top, 2)
-            .background(.background.opacity(0.85)).overlay(alignment: .top) { Rectangle().fill(.black.opacity(0.06)).frame(height: 1) }
+            // The bar's background reaches the screen edge while its buttons stay clear of the home indicator.
+            .background(.background.opacity(0.85), ignoresSafeAreaEdges: .bottom)
+            .overlay(alignment: .top) { Rectangle().fill(.black.opacity(0.06)).frame(height: 1) }
     }
     @ViewBuilder private var wallpaperToggle: some View {
         if studio.collage.homeScreenGuide != nil {
@@ -281,15 +295,12 @@ struct EditorView: View {
         }.frame(minHeight: 32)
     }
     private func updateSelection(_ update: (inout CollageLayer) -> Void) {
-        guard let index = studio.collage.layers.firstIndex(where: { $0.id == studio.selected && !$0.isLocked }) else { return }
+        guard let index = studio.collage.layers.firstIndex(where: { $0.id == studio.selected }) else { return }
         update(&studio.collage.layers[index])
     }
     private func setSelectedAccent(_ accent: PhotoAccent?) {
-        guard let index = studio.collage.layers.firstIndex(where: { $0.id == studio.selected && $0.isPhoto && !$0.isLocked }) else { return }
+        guard let index = studio.collage.layers.firstIndex(where: { $0.id == studio.selected && $0.isPhoto }) else { return }
         studio.collage.layers[index].photoAccent = accent
-    }
-    private var photoCountLabel: String {
-        studio.collage.templateID == nil ? "\(studio.collage.photoCount) PHOTOS" : "\(studio.collage.photoCount) PHOTOS · \(studio.collage.emptySlots) EMPTY"
     }
     private var templatesPanel: some View {
         VStack(spacing: 0) {
@@ -299,24 +310,50 @@ struct EditorView: View {
             TemplateGallery(apply: { template, size in
                 let photos = studio.collage.layers.compactMap(\.photo)
                 let guide = studio.collage.homeScreenGuide
-                studio.collage = template.makeCollage(photos: photos, wallpaper: template.format == .wallpaper ? guide?.size ?? size : size)
-                if template.format == .wallpaper { studio.collage.homeScreenGuide = guide }
+                studio.replaceCanvas { collage in
+                    collage = template.makeCollage(photos: photos, wallpaper: template.format == .wallpaper ? guide?.size ?? size : size)
+                    if template.format == .wallpaper { collage.homeScreenGuide = guide }
+                }
                 studio.selected = nil; sheet = nil
-            }, customTemplates: studio.customTemplates, deleteCustom: { studio.deleteTemplate(id: $0) }, hasContent: !studio.collage.layers.isEmpty)
+            }, customTemplates: studio.customTemplates, deleteCustom: { studio.deleteTemplate(id: $0) }, hasContent: !studio.collage.layers.isEmpty,
+               wallpaper: studio.collage.homeScreenGuide?.size ?? (studio.collage.format == .wallpaper ? studio.collage.wallpaper ?? .thisDevice : .thisDevice))
         }
         .alert("Save layout as template", isPresented: $namingTemplate) {
             TextField("Template name", text: $templateName)
             Button("Cancel", role: .cancel) {}
             Button("Save") { studio.saveTemplate(name: templateName) }
                 .disabled(templateName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-        } message: { Text("Saves the layout, text, background, and decorations in My templates. Photo frames become empty slots for new photos.") }
+        } message: { Text("Saves the layout, text, background colors, and decorations in My templates. Photo frames become empty slots for new photos.") }
     }
     private func toolLabel(_ title: String, _ icon: String) -> some View {
         VStack(spacing: 6) { Image(systemName: icon).font(.system(size: 22, weight: .regular)).frame(width: 28, height: 28); Text(title).font(.system(size: 11, weight: .medium)).lineLimit(1) }
             .frame(maxWidth: .infinity).frame(minHeight: 48).contentShape(Rectangle())
     }
+    private var canvasFormat: Binding<CanvasFormat> {
+        Binding(get: { studio.collage.format }, set: { format in
+            let size = studio.collage.wallpaper ?? .thisDevice
+            studio.replaceCanvas { $0.changeCanvas(to: format, wallpaper: size) }
+        })
+    }
+    private var canvasWallpaper: Binding<WallpaperSize> {
+        Binding(get: { studio.collage.wallpaper ?? .thisDevice }, set: { size in
+            studio.replaceCanvas(coalescing: true) { $0.changeCanvas(to: .wallpaper, wallpaper: size) }
+        })
+    }
+    private let backgroundPresets: [(Paint, Paint)] = [
+        (.cream, .peach), (.peach, Paint(0.97, 0.89, 0.87)), (Paint(0.66, 0.76, 0.69), .cream),
+        (Paint(0.65, 0.72, 0.85), Paint(0.97, 0.89, 0.87)), (.ink, Paint(0.36, 0.42, 0.40))
+    ]
     private var backgroundPanel: some View {
         Form {
+            Section {
+                Picker("Canvas", selection: canvasFormat) {
+                    ForEach(CanvasFormat.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }
+                if studio.collage.format == .wallpaper { WallpaperControls(size: canvasWallpaper) }
+            } header: { Text("Canvas size") } footer: {
+                Text("Frames keep their place on the canvas when the shape changes. Use Undo to go back.")
+            }
             Section {
                 Picker("Background", selection: $studio.collage.backdrop) {
                     ForEach(Backdrop.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
@@ -328,21 +365,27 @@ struct EditorView: View {
                     ColorPicker("\(studio.collage.backdrop == .gradient ? "First" : "Background") color", selection: paintBinding($studio.collage.primary), supportsOpacity: false)
                     if studio.collage.backdrop == .gradient { ColorPicker("Second color", selection: paintBinding($studio.collage.secondary), supportsOpacity: false) }
                     HStack {
-                        ForEach(0..<5) { index in
-                            let colors: [Paint] = [.cream, .peach, Paint(0.66, 0.76, 0.69), Paint(0.65, 0.72, 0.85), .ink]
-                            Button { studio.collage.primary = colors[index] } label: {
-                                Circle().fill(colors[index].color).frame(width: 36, height: 36).overlay(Circle().stroke(.gray.opacity(0.3)))
+                        let gradient = studio.collage.backdrop == .gradient
+                        ForEach(backgroundPresets.indices, id: \.self) { index in
+                            let preset = backgroundPresets[index]
+                            Button {
+                                studio.collage.primary = preset.0
+                                if gradient { studio.collage.secondary = preset.1 }
+                            } label: {
+                                Circle().fill(gradient ? AnyShapeStyle(LinearGradient(colors: [preset.0.color, preset.1.color], startPoint: .topLeading, endPoint: .bottomTrailing)) : AnyShapeStyle(preset.0.color))
+                                    .frame(width: 36, height: 36).overlay(Circle().stroke(.gray.opacity(0.3)))
                             }.buttonStyle(.plain).accessibilityLabel("Color preset \(index + 1)")
-                            if index < 4 { Spacer() }
+                            if index < backgroundPresets.count - 1 { Spacer() }
                         }
                     }
                 }
             }
-            Section("Paper") {
-                Picker("Texture", selection: Binding(get: { studio.collage.paperTexture ?? .plain }, set: { studio.collage.paperTexture = $0 })) {
-                    ForEach(PaperTexture.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            if studio.collage.backdrop == .color {
+                Section("Paper") {
+                    Picker("Texture", selection: Binding(get: { studio.collage.paperTexture ?? .plain }, set: { studio.collage.paperTexture = $0 })) {
+                        ForEach(PaperTexture.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    }
                 }
-                Text("Paper texture appears over solid-color backgrounds.").font(.caption).foregroundStyle(.secondary)
             }
 
         }
@@ -370,14 +413,16 @@ struct EditorView: View {
                         studio.selected = layer.id; sheet = .selection
                     } label: {
                         HStack(spacing: 12) {
-                            if let data = layer.photo, let image = UIImage(data: data) {
+                            if let image = DecodedImages.image(layer.photo, key: layer.id.uuidString) {
                                 Image(uiImage: image).resizable().scaledToFill().frame(width: 40, height: 40).clipped().clipShape(RoundedRectangle(cornerRadius: 5))
-                            } else { Image(systemName: layer.object?.symbol ?? (layer.isPhoto ? "photo" : "textformat")).frame(width: 40, height: 40).background(.quaternary, in: RoundedRectangle(cornerRadius: 5)) }
+                            } else if layer.object != nil {
+                                CollageObjectView(layer: layer, width: 26).frame(width: 40, height: 40).clipped().background(.quaternary, in: RoundedRectangle(cornerRadius: 5))
+                            } else { Image(systemName: layer.isPhoto ? "photo" : "textformat").frame(width: 40, height: 40).background(.quaternary, in: RoundedRectangle(cornerRadius: 5)) }
                             Text(layer.displayName).lineLimit(1).foregroundStyle(.primary)
                             Spacer()
                             Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
                         }
-                    }.swipeActions { Button(layer.isLocked ? "Clear photo" : "Delete", role: .destructive) { studio.selected = layer.id; studio.deleteSelected() } }
+                    }.swipeActions { Button("Delete", role: .destructive) { studio.selected = layer.id; studio.deleteSelected() } }
                 }
             } footer: { Text("Frontmost layers appear first. Select a layer to change its order or appearance.") }
             if studio.collage.layers.isEmpty { Text("Add a photo or text to start your collage.").foregroundStyle(.secondary) }
@@ -397,22 +442,27 @@ struct EditorView: View {
             do { let data = try await imageData(item); if let id = studio.collage.addPhoto(data) { studio.selected = id } }
             catch { failures += 1 }
         }
-        if failures > 0 { studio.message = "\(failures) photo(s) could not be loaded. Check your connection for iCloud photos and try again." }
+        if failures > 0 { studio.message = "\(counted(failures, "photo")) could not be loaded. Check your connection for iCloud photos and try again." }
     }
-    @MainActor private func export(saveToPhotos: Bool) {
-        guard studio.collage.emptySlots == 0 else {
-            studio.message = "Fill the remaining \(studio.collage.emptySlots) frame(s) before exporting your template."; return
-        }
+    private var emptyFrameTitle: String {
+        let count = studio.collage.emptySlots
+        return count == 1 ? "1 frame is still empty" : "\(count) frames are still empty"
+    }
+    @MainActor private func export(saveToPhotos: Bool, skipEmptyFrames: Bool = false) {
+        if !skipEmptyFrames && studio.collage.emptySlots > 0 { emptyFrameExport = saveToPhotos; return }
         exporting = true
-        let snapshot = studio.collage
-        let renderer = ImageRenderer(content: CanvasView(collage: .constant(snapshot), selected: .constant(nil), editing: false)
-            .frame(width: snapshot.exportSize.width, height: snapshot.exportSize.height))
-        renderer.scale = 1
-        guard let image = renderer.uiImage, let data = image.pngData() else {
-            exporting = false; studio.message = "Unable to render this collage. Please try again."; return
-        }
+        let snapshot = skipEmptyFrames ? studio.collage.withoutEmptyFrames : studio.collage
+        let jpeg = exportJPEG
         Task { @MainActor in
             defer { exporting = false }
+            // Let the progress indicator appear before the main-thread render starts.
+            try? await Task.sleep(for: .milliseconds(60))
+            let renderer = ImageRenderer(content: CanvasView(collage: .constant(snapshot), selected: .constant(nil), editing: false)
+                .frame(width: snapshot.exportSize.width, height: snapshot.exportSize.height))
+            renderer.scale = 1
+            guard let image = renderer.uiImage, let data = jpeg ? image.jpegData(compressionQuality: 0.92) : image.pngData() else {
+                studio.message = "Unable to render this collage. Please try again."; return
+            }
             do {
                 if saveToPhotos {
                     let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
@@ -425,7 +475,8 @@ struct EditorView: View {
                     }
                     studio.message = snapshot.format == .wallpaper ? "Wallpaper saved at \(Int(snapshot.exportSize.width)) × \(Int(snapshot.exportSize.height)) pixels. In iOS Wallpaper settings, pinch closed to zoom out and avoid moving the image. Turn off Blur for the Home Screen. See New project → Wallpaper alignment tips." : "Your collage was saved to Photos."
                 } else {
-                    let url = FileManager.default.temporaryDirectory.appending(path: "LotsOfFrames-\(UUID().uuidString.prefix(8)).png")
+                    removeExportedFiles()
+                    let url = FileManager.default.temporaryDirectory.appending(path: "LotsOfFrames-\(UUID().uuidString.prefix(8)).\(jpeg ? "jpg" : "png")")
                     try data.write(to: url, options: .atomic)
                     share = ShareFile(url: url)
                 }
@@ -433,6 +484,19 @@ struct EditorView: View {
         }
     }
 }
+
+extension EditorView {
+    /// Deletes shared export files once the share sheet closes.
+    fileprivate func removeExportedFiles() {
+        let fm = FileManager.default
+        for file in (try? fm.contentsOfDirectory(at: fm.temporaryDirectory, includingPropertiesForKeys: nil)) ?? []
+        where file.lastPathComponent.hasPrefix("LotsOfFrames-") {
+            try? fm.removeItem(at: file)
+        }
+    }
+}
+
+func counted(_ count: Int, _ noun: String) -> String { "\(count) \(noun)\(count == 1 ? "" : "s")" }
 
 func paintBinding(_ binding: Binding<Paint>) -> Binding<Color> {
     Binding(get: { binding.wrappedValue.color }, set: { binding.wrappedValue = Paint($0) })

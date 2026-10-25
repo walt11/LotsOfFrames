@@ -87,35 +87,27 @@ struct WallpaperControls: View {
             let previous = size.width; size.width = size.height; size.height = previous
         }
         Text("Canvas and export: \(Int(size.size.width)) × \(Int(size.size.height)) pixels. Use this device’s native screen size, or enter another device’s resolution (320–6000 pixels per side).").font(.caption).foregroundStyle(.secondary)
+            .onChange(of: focusedDimension) { _, focus in
+                // Show the value that will actually be used once editing ends.
+                if focus == nil && size != size.clamped { size = size.clamped }
+            }
     }
 }
 
 import PhotosUI
 
-enum HomeAreaKind: String, Codable, CaseIterable { case icon = "Icon", widget = "Widget", dock = "Dock" }
-struct HomeArea: Identifiable, Codable, Equatable {
-    var id = UUID()
-    var kind: HomeAreaKind = .icon
-    var x: Double
-    var y: Double
-    var width: Double
-    var height: Double
-    var rect: CGRect { CGRect(x:x,y:y,width:width,height:height) }
-    mutating func constrain() {
-        width = min(1,max(0.03,width)); height = min(1,max(0.02,height))
-        x = min(1-width,max(0,x)); y = min(1-height,max(0,y))
-    }
-}
 struct HomeScreenGuide: Codable, Equatable {
     var screenshot: Data
     var size: WallpaperSize
-    var areas: [HomeArea]
     var visible = true
-    var showScreenshot = false
     var opacity = 0.35
+    /// Name of the screenshot file inside the project folder; only set in stored project JSON.
+    var screenshotFile: String?
 }
 struct HomeGuideEditor: View {
     @Binding var collage: Collage
+    /// Applies a newly imported guide; the canvas switches to the screenshot's dimensions so it lines up.
+    var applyGuide: (HomeScreenGuide) -> Void
     @State private var item: PhotosPickerItem?
     @State private var busy = false
     @State private var error: String?
@@ -123,12 +115,15 @@ struct HomeGuideEditor: View {
         VStack(spacing:0) {
             CanvasView(collage:.constant(collage),selected:.constant(nil),editing:true)
                 .frame(height:240).padding(12).allowsHitTesting(false)
+            if let guide = collage.homeScreenGuide {
+                Text("Canvas: \(guide.size.width) × \(guide.size.height) pixels").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+            }
             Form {
                 Section {
                     PhotosPicker(selection:$item,matching:.images) {
                         Label(busy ? "Loading screenshot…" : "Choose Home Screen screenshot",systemImage:"iphone")
                     }.disabled(busy)
-                    Text("Use a full screenshot of your Home Screen. Show it faintly behind your photos, text, and objects while you arrange them.").font(.caption).foregroundStyle(.secondary)
+                    Text("Use a full screenshot of your Home Screen. Show it faintly behind your photos, text, and objects while you arrange them. The canvas switches to the screenshot’s dimensions so it lines up exactly.").font(.caption).foregroundStyle(.secondary)
                     if busy { ProgressView() }
                     if let error { Text(error).foregroundStyle(.red) }
                 }
@@ -151,9 +146,8 @@ struct HomeGuideEditor: View {
                 do {
                     guard let data = try await item.loadTransferable(type:Data.self),
                           let image = UIImage(data:data), let preview = image.importData() else { throw CocoaError(.fileReadCorruptFile) }
-                    collage.homeScreenGuide = HomeScreenGuide(screenshot:preview,
-                        size:WallpaperSize(width:Int(image.size.width*image.scale),height:Int(image.size.height*image.scale)),
-                        areas:[],visible:true,showScreenshot:true,opacity:0.35)
+                    applyGuide(HomeScreenGuide(screenshot:preview,
+                        size:WallpaperSize(width:Int(image.size.width*image.scale),height:Int(image.size.height*image.scale)).clamped))
                 } catch { self.error = "Could not load this screenshot. Please try another image." }
             }
         }
@@ -165,7 +159,7 @@ struct WallpaperSetupHelp: View {
     var body: some View {
         List {
             Section("Before exporting") {
-                Text("Choose Device wallpaper, then Use this device’s screen in Background settings. LotsOfFrames exports a PNG at those exact pixel dimensions.")
+                Text("Choose Device wallpaper when creating a project (or later in the editor’s Background panel), then tap Use this device’s screen. LotsOfFrames exports at those exact pixel dimensions.")
                 Text("For a Home Screen screenshot guide, use a screenshot from the same device and orientation. A different aspect ratio stretches the guide and will not align exactly.")
             }
             Section("When setting your wallpaper") {

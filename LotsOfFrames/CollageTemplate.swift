@@ -108,12 +108,14 @@ struct TemplateGallery: View {
     let apply: (CollageTemplate, WallpaperSize) -> Void
     var customTemplates: [SavedTemplate] = []
     var deleteCustom: (String) -> Void = { _ in }
-    @State private var wallpaperSize = WallpaperSize.thisDevice
     @State private var deleting: CollageTemplate?
     private var templates: [CollageTemplate] { CollageTemplate.all + customTemplates.map(\.template) }
     @State private var pending: CollageTemplate?
     @State private var collection: TemplateCollection?
     let hasContent: Bool
+    /// Size used for iPhone wallpaper templates, both in previews and when applied.
+    var wallpaper: WallpaperSize = .thisDevice
+    private var wallpaperSize: WallpaperSize { wallpaper }
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
@@ -128,7 +130,7 @@ struct TemplateGallery: View {
                 if collection == .wallpaper {
                     VStack(alignment: .leading, spacing: 12) {
                         Text("Made for your lock screen").font(.headline)
-                        Text("Photos sit below the clock area. Set your canvas dimensions when creating a new project.").font(.caption).foregroundStyle(.secondary)
+                        Text("Photos sit below the clock area. These layouts use \(wallpaperSize.width) × \(wallpaperSize.height) pixels; change the size later in the Background panel.").font(.caption).foregroundStyle(.secondary)
                     }.padding().background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
                 }
                 if collection == .custom && customTemplates.isEmpty {
@@ -140,7 +142,7 @@ struct TemplateGallery: View {
                             if hasContent { pending = template } else { apply(template, wallpaperSize) }
                         } label: {
                             VStack(alignment: .leading, spacing: 8) {
-                                CanvasView(collage: .constant(template.makeCollage(wallpaper: wallpaperSize)), selected: .constant(nil), editing: false)
+                                CanvasView(collage: .constant(TemplatePreviews.collage(for: template, wallpaper: wallpaperSize)), selected: .constant(nil), editing: false)
                                     .frame(height: 175).frame(maxWidth: .infinity).background(Color(.secondarySystemBackground))
                                     .clipShape(RoundedRectangle(cornerRadius: 8))
                                 Text(template.name).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
@@ -160,7 +162,7 @@ struct TemplateGallery: View {
         .confirmationDialog("Use \(pending?.name ?? "this template")?", isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }), titleVisibility: .visible) {
             Button("Use template") { if let pending { apply(pending, wallpaperSize) }; pending = nil }
         } message: {
-            Text("This replaces the current layout and text. Up to \(pending?.slots.count ?? 0) existing photos will fill the new frames; any extra photos will be left out. Export your current collage first if you want to keep it.")
+            Text("This replaces the current layout, text, and canvas shape. Up to \(pending?.slots.count ?? 0) existing photos will fill the new frames; any extra photos will be left out. You can Undo this.")
         }
     }
     private func collectionButton(_ title: String, value: TemplateCollection?) -> some View {
@@ -171,6 +173,18 @@ struct TemplateGallery: View {
         }.accessibilityIdentifier("collection-" + title)
     }
 
+}
+
+/// Gallery previews are built once per template and size instead of on every redraw.
+@MainActor enum TemplatePreviews {
+    private static var cache: [String: Collage] = [:]
+    static func collage(for template: CollageTemplate, wallpaper: WallpaperSize) -> Collage {
+        let key = "\(template.id)-\(wallpaper.width)x\(wallpaper.height)"
+        if let cached = cache[key] { return cached }
+        let collage = template.makeCollage(wallpaper: wallpaper)
+        cache[key] = collage
+        return collage
+    }
 }
 
 extension CollageTemplate {

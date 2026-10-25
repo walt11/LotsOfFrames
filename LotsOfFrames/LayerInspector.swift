@@ -27,7 +27,7 @@ struct LayerInspector: View {
             }
         }
         .background(Color(.systemGroupedBackground))
-        .onAppear { if layer.object != nil { tab = .object } else if layer.isPhoto { tab = .border } else if !layer.isPhoto { tab = .text } }
+        .onAppear { tab = layer.object != nil ? .object : layer.isPhoto ? .border : .text }
         .onChange(of: replacement) { _, item in
             guard let item else { return }
             let id = layer.id
@@ -62,7 +62,7 @@ struct LayerInspector: View {
                 }
                 VStack(spacing: 8) {
                     Group {
-                        if tab == .crop, let data = layer.photo, let image = UIImage(data: data) {
+                        if tab == .crop, let image = DecodedImages.image(layer.photo, key: layer.id.uuidString) {
                             PhotoCropPreview(image: image, crop: Binding(get: { layer.crop ?? PhotoCrop() }, set: { layer.crop = $0 }),
                                 oval: layer.borderStyle == .beadedOval, previewWidth: max(1, paneWidth - 16), previewHeight: max(1, paneHeight - 16))
                         } else {
@@ -91,7 +91,6 @@ struct LayerInspector: View {
                         Label(loadingPhoto ? "Loading…" : layer.photo == nil ? "Choose photo" : "Replace photo", systemImage: "photo.badge.plus")
                     }.disabled(loadingPhoto).accessibilityIdentifier("replacePhoto")
                     Spacer()
-                    if layer.isLocked { Label("Fixed frame", systemImage: "lock.fill").foregroundStyle(.secondary) }
                 }.font(.caption).padding(.horizontal, 20).padding(.vertical, 8)
             }
             ScrollView(.horizontal, showsIndicators: false) {
@@ -99,7 +98,6 @@ struct LayerInspector: View {
                     ForEach(Tab.allCases.filter { item in
                         if layer.object != nil { return item == .object || item == .layout || item == .arrange }
                         if item == .object { return false }
-                        if layer.isLocked { return item == .border || (item == .crop && layer.photo != nil) }
                         return layer.isPhoto ? item != .text : item != .crop && item != .border
                     }, id: \.self) { item in
                         Button { tab = item } label: {
@@ -112,7 +110,7 @@ struct LayerInspector: View {
                 }.padding(.horizontal, 16).padding(.vertical, 10)
             }
             Form {
-                if tab == .crop, let data = layer.photo, let image = UIImage(data: data) {
+                if tab == .crop, let image = DecodedImages.image(layer.photo, key: layer.id.uuidString) {
                     Section("Zoom & crop") {
                         PhotoCropEditor(image: image, crop: Binding(get: { layer.crop ?? PhotoCrop() }, set: { layer.crop = $0 })).controls
                     }
@@ -148,7 +146,10 @@ struct LayerInspector: View {
             }
             if tab == .layout {
             Section("Size & position") {
-                adjustment(layer.object != nil ? "Sticker size" : layer.isPhoto ? "Photo size" : "Text box width", value: $layer.width, range: 0.12...1.5, multiplier: 100, suffix: "%")
+                // Same behavior as the size slider under the canvas: text grows with its box.
+                adjustment(layer.object != nil ? "Sticker size" : layer.isPhoto ? "Photo size" : "Text size", value: Binding(get: { layer.width }, set: { width in
+                    var updated = layer; updated.resize(by: width / updated.width); layer = updated
+                }), range: 0.12...1.5, multiplier: 100, suffix: "%")
                 adjustment("Rotation", value: $layer.angle, range: -180...180, suffix: "°")
                 adjustment("Horizontal", value: $layer.x, range: 0...1, multiplier: 100, suffix: "%")
                 adjustment("Vertical", value: $layer.y, range: 0...1, multiplier: 100, suffix: "%")
@@ -157,24 +158,19 @@ struct LayerInspector: View {
             }
             if tab == .border {
                 Section("Frame") {
-                    if !layer.isLocked {
                     framePreviews("Simple", styles: PhotoBorderStyle.allCases.filter { !$0.isPictureFrame && !$0.isDecorative })
                     framePreviews("Picture frames", styles: PhotoBorderStyle.pictureFrames)
                     framePreviews("Decorative", styles: PhotoBorderStyle.decorativeFrames)
                     adjustment("Thickness", value: $layer.border, range: 0...60)
-                    }
-                    if layer.isLocked { Text("Frame placement and shape are fixed. Choose a color or crop the photo inside.").font(.caption).foregroundStyle(.secondary) }
                     ColorPicker((layer.borderStyle?.isPictureFrame ?? false) ? "Mat color" : "Frame color", selection: paintBinding($layer.borderColor))
-                    if !layer.isLocked {
-                        Picker("Photo decoration", selection: $layer.photoAccent) {
-                            Text("None").tag(nil as PhotoAccent?)
-                            ForEach(PhotoAccent.allCases, id: \.self) { Text($0.rawValue.capitalized).tag(Optional($0)) }
-                        }.accessibilityIdentifier("photoDecoration")
-                    }
+                    Picker("Photo decoration", selection: $layer.photoAccent) {
+                        Text("None").tag(nil as PhotoAccent?)
+                        ForEach(PhotoAccent.allCases, id: \.self) { Text($0.rawValue.capitalized).tag(Optional($0)) }
+                    }.accessibilityIdentifier("photoDecoration")
                     if layer.photoAccent != nil {
                         ColorPicker("Tape / pin / clip color", selection: Binding(get: { (layer.accentColor ?? .peach).color }, set: { layer.accentColor = Paint($0) }))
                     }
-                    if !layer.isLocked { adjustment("Rounded corners", value: $layer.corner, range: 0...100) }
+                    adjustment("Rounded corners", value: $layer.corner, range: 0...100)
                 }
             }
             if tab == .arrange {
@@ -260,14 +256,16 @@ struct LayerEditingSession: View {
         }
         .interactiveDismissDisabled()
         .toolbar {
-            ToolbarItemGroup(placement: .confirmationAction) {
+            ToolbarItem(placement: .cancellationAction) {
                 Button("Cancel", action: cancel).accessibilityIdentifier("cancelLayerEdits")
+            }
+            ToolbarItem(placement: .confirmationAction) {
                 Button("Done") { commit(draft) }.bold()
             }
         }
     }
     private func move(toFront: Bool) {
-        guard let index = draft.layers.firstIndex(where: { $0.id == id }), !draft.layers[index].isLocked else { return }
+        guard let index = draft.layers.firstIndex(where: { $0.id == id }) else { return }
         let layer = draft.layers.remove(at: index)
         draft.layers.insert(layer, at: toFront ? draft.layers.count : 0)
     }

@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import CryptoKit
 
 struct Paint: Codable, Equatable {
     var red: Double
@@ -58,11 +59,12 @@ struct CollageLayer: Identifiable, Codable, Equatable {
     var objectOpacity: Double?
     var objectStretch: Double?
     var objectOutline: Bool?
+    /// Name of the photo file inside the project folder; only set in stored project JSON.
+    var photoFile: String?
     var displayName: String { object?.rawValue ?? (isPhoto ? (photo == nil ? "Empty frame" : "Photo") : text) }
-    var isLocked: Bool { false }
-    var isPhoto: Bool { photo != nil || templateSlot == true || photoPlaceholder == true }
+    var isPhoto: Bool { photo != nil || photoFile != nil || templateSlot == true || photoPlaceholder == true }
     mutating func resize(by factor: Double) {
-        guard !isLocked, factor.isFinite, factor > 0 else { return }
+        guard factor.isFinite, factor > 0 else { return }
         let previous = width
         width = min(1.5, max(0.12, width * factor))
         if !isPhoto && object == nil { fontSize = min(200, max(16, fontSize * width / previous)) }
@@ -78,6 +80,7 @@ struct Collage: Codable, Equatable {
     var primary = Paint.cream
     var secondary = Paint.peach
     var backgroundPhoto: Data?
+    var backgroundPhotoFile: String?
     var layers: [CollageLayer] = []
     var wallpaper: WallpaperSize?
     var templateID: String?
@@ -91,15 +94,26 @@ struct Collage: Codable, Equatable {
     var photoCount: Int { layers.filter { $0.photo != nil }.count }
     var emptySlots: Int { layers.filter { $0.isPhoto && $0.photo == nil }.count }
     mutating func applyHomeGuide(_ guide: HomeScreenGuide) {
+        changeCanvas(to: .wallpaper, wallpaper: guide.size)
+        convertToFreeform()
+        homeScreenGuide = guide
+    }
+    /// Changes the canvas shape while keeping every frame in the same relative place and size.
+    mutating func changeCanvas(to newFormat: CanvasFormat, wallpaper size: WallpaperSize? = nil) {
         let oldRatio = canvasRatio
-        format = .wallpaper
-        wallpaper = guide.size
+        format = newFormat
+        if newFormat == .wallpaper { wallpaper = size ?? wallpaper ?? WallpaperSize() }
         let ratioChange = canvasRatio / oldRatio
+        guard ratioChange.isFinite, abs(ratioChange - 1) > 0.0001 else { return }
         for index in layers.indices where layers[index].isPhoto {
             if let ratio = layers[index].crop?.fixedRatio { layers[index].crop?.fixedRatio = ratio * ratioChange }
         }
-        convertToFreeform()
-        homeScreenGuide = guide
+    }
+    /// A copy without empty photo frames, used to export a collage that still has unfilled slots.
+    var withoutEmptyFrames: Collage {
+        var copy = self
+        copy.layers.removeAll { $0.isPhoto && $0.photo == nil }
+        return copy
     }
     mutating func convertToFreeform() {
         for index in layers.indices {
@@ -135,55 +149,77 @@ struct Collage: Codable, Equatable {
 
 @MainActor
 final class Studio: ObservableObject {
+    /// A history snapshot. Ordinary edits restore only objects; canvas-wide changes
+    /// (templates, blank slate, canvas size) restore the whole collage.
+    struct HistoryEntry {
+        var collage: Collage
+        var restoresCanvas: Bool
+    }
     @Published var collage = Collage() {
         didSet {
             guard historyReady, !restoring, (oldValue.layers != collage.layers || oldValue.templateID != collage.templateID) else { return }
-            let now = Date()
-            if now.timeIntervalSince(lastEdit) > 0.5 {
-                undoHistory.append(oldValue)
-                if undoHistory.count > 30 { undoHistory.removeFirst() }
-            }
-            lastEdit = now
-            redoHistory.removeAll()
+            record(oldValue, restoresCanvas: false)
         }
     }
-    @Published private(set) var undoHistory: [Collage] = []
-    @Published private(set) var redoHistory: [Collage] = []
+    @Published private(set) var undoHistory: [HistoryEntry] = []
+    @Published private(set) var redoHistory: [HistoryEntry] = []
     private var historyReady = false
     private var restoring = false
     private var lastEdit = Date.distantPast
-    func undo() {
-        guard let previous = undoHistory.popLast() else { return }
-        restoring = true; redoHistory.append(collage); restoreObjects(from: previous); restoring = false
-        lastEdit = .distantPast
+    private func record(_ snapshot: Collage, restoresCanvas: Bool) {
+        let now = Date()
+        if now.timeIntervalSince(lastEdit) > 0.5 {
+            undoHistory.append(HistoryEntry(collage: snapshot, restoresCanvas: restoresCanvas))
+            if undoHistory.count > 30 { undoHistory.removeFirst() }
+        } else if restoresCanvas, let last = undoHistory.indices.last {
+            undoHistory[last].restoresCanvas = true
+        }
+        lastEdit = now
+        redoHistory.removeAll()
+    }
+    /// Applies a canvas-wide change as one undoable step that also restores background and size.
+    func replaceCanvas(coalescing: Bool = false, _ update: (inout Collage) -> Void) {
+        let previous = collage
+        if !coalescing { lastEdit = .distantPast }
+        restoring = true; update(&collage); restoring = false
+        guard previous != collage else { return }
+        record(previous, restoresCanvas: true)
+        if !coalescing { lastEdit = .distantPast }
         if !collage.layers.contains(where: { $0.id == selected }) { selected = nil }
-        scheduleSave()
+    }
+    func undo() {
+        guard let entry = undoHistory.popLast() else { return }
+        redoHistory.append(HistoryEntry(collage: collage, restoresCanvas: entry.restoresCanvas))
+        restore(entry)
     }
     func redo() {
-        guard let next = redoHistory.popLast() else { return }
-        restoring = true; undoHistory.append(collage); restoreObjects(from: next); restoring = false
+        guard let entry = redoHistory.popLast() else { return }
+        undoHistory.append(HistoryEntry(collage: collage, restoresCanvas: entry.restoresCanvas))
+        restore(entry)
+    }
+    private func restore(_ entry: HistoryEntry) {
+        restoring = true
+        if entry.restoresCanvas { collage = entry.collage }
+        else {
+            // Keep canvas settings and editing guides at their current values.
+            var updated = collage
+            updated.layers = entry.collage.layers
+            updated.templateID = entry.collage.templateID
+            collage = updated
+        }
+        restoring = false
         lastEdit = .distantPast
         if !collage.layers.contains(where: { $0.id == selected }) { selected = nil }
         scheduleSave()
     }
-    private func restoreObjects(from snapshot: Collage) {
-        // Keep canvas settings and editing guides at their current values.
-        var updated = collage
-        updated.layers = snapshot.layers
-        updated.templateID = snapshot.templateID
-        collage = updated
-    }
     @Published var customTemplates: [SavedTemplate] = []
-    private let templatesURL = URL.documentsDirectory.appending(path: "custom-templates.json")
     @Published var selected: UUID?
     @Published var message: String?
     private var pendingSave: Task<Void, Never>?
-    private let draftURL: URL
     private var project: CollageProject?
     init(project: CollageProject? = nil) {
         self.project = project
         defer { historyReady = true }
-        draftURL = URL.documentsDirectory.appending(path: "collage-draft.json")
         if ProcessInfo.processInfo.arguments.contains("--uitesting") {
             if ProcessInfo.processInfo.arguments.contains("--home-guide-fixture") {
                 let format = UIGraphicsImageRendererFormat(); format.scale = 1
@@ -192,8 +228,7 @@ final class Studio: ObservableObject {
                     UIColor.white.setFill(); UIBezierPath(roundedRect:CGRect(x:60,y:160,width:250,height:240),cornerRadius:24).fill()
                     UIColor.systemOrange.setFill(); UIBezierPath(roundedRect:CGRect(x:70,y:520,width:90,height:90),cornerRadius:18).fill()
                 }
-                let guide = HomeScreenGuide(screenshot:image.pngData() ?? Data(),size:WallpaperSize(width:600,height:1200),
-                    areas:[HomeArea(kind:.widget,x:0.1,y:0.133,width:0.417,height:0.2),HomeArea(x:0.117,y:0.433,width:0.15,height:0.1)])
+                let guide = HomeScreenGuide(screenshot:image.pngData() ?? Data(),size:WallpaperSize(width:600,height:1200))
                 collage.applyHomeGuide(guide)
             }
             if ProcessInfo.processInfo.arguments.contains("--photo-fixture") {
@@ -205,18 +240,11 @@ final class Studio: ObservableObject {
             }
             return
         }
-        if FileManager.default.fileExists(atPath: templatesURL.path) {
-            do { customTemplates = try JSONDecoder().decode([SavedTemplate].self, from: Data(contentsOf: templatesURL)) }
-            catch { message = "Your custom templates could not be opened. \(error.localizedDescription)" }
-        }
+        do { customTemplates = try SavedTemplate.load() }
+        catch { message = "Your custom templates could not be opened. \(error.localizedDescription)" }
         if let project {
             collage = project.collage
             collage.convertToFreeform()
-            return
-        }
-        if FileManager.default.fileExists(atPath: draftURL.path) {
-            do { collage = try JSONDecoder().decode(Collage.self, from: Data(contentsOf: draftURL)) }
-            catch { message = "Your saved draft could not be opened. \(error.localizedDescription)" }
         }
     }
     func saveTemplate(name: String) {
@@ -229,7 +257,7 @@ final class Studio: ObservableObject {
     private func persistTemplates(_ templates: [SavedTemplate]) {
         do {
             if !ProcessInfo.processInfo.arguments.contains("--uitesting") {
-                try JSONEncoder().encode(templates).write(to: templatesURL, options: .atomic)
+                try SavedTemplate.store(templates)
             }
             customTemplates = templates
         } catch { message = "Could not save custom templates. \(error.localizedDescription)" }
@@ -242,39 +270,45 @@ final class Studio: ObservableObject {
             self?.save()
         }
     }
-    func save() {
-        guard !ProcessInfo.processInfo.arguments.contains("--uitesting") else { return }
+    /// Saves the project. A final save (leaving the editor or the app) also refreshes the Projects thumbnail.
+    func save(final: Bool = false) {
+        guard !ProcessInfo.processInfo.arguments.contains("--uitesting"), var project else { return }
+        pendingSave?.cancel()
         do {
-            if var project {
+            if project.collage != collage {
                 project.collage = collage; project.modified = Date()
                 try project.save()
                 self.project = project
-            } else { try JSONEncoder().encode(collage).write(to: draftURL, options: .atomic) }
+                thumbnailStale = true
+            }
+            if final && thumbnailStale {
+                try project.saveThumbnail()
+                thumbnailStale = false
+            }
         }
-        catch { message = "Could not save this draft. \(error.localizedDescription)" }
+        catch { message = "Could not save this project. \(error.localizedDescription)" }
     }
+    private var thumbnailStale = false
     func moveSelected(toFront: Bool) {
         lastEdit = .distantPast
         guard let index = collage.layers.firstIndex(where: { $0.id == selected }) else { return }
-        guard !collage.layers[index].isLocked else { return }
         let item = collage.layers.remove(at: index)
         collage.layers.insert(item, at: toFront ? collage.layers.count : 0)
     }
     func resetCanvas() {
-        lastEdit = .distantPast
-        var blank = Collage()
-        blank.format = collage.format
-        blank.wallpaper = collage.wallpaper
-        blank.backdrop = .color
-        blank.primary = .white
-        collage = blank
+        replaceCanvas { collage in
+            var blank = Collage()
+            blank.format = collage.format
+            blank.wallpaper = collage.wallpaper
+            blank.backdrop = .color
+            blank.primary = .white
+            collage = blank
+        }
         selected = nil
     }
     func deleteSelected() {
         lastEdit = .distantPast
-        if let index = collage.layers.firstIndex(where: { $0.id == selected }), collage.layers[index].isLocked {
-            collage.layers[index].photo = nil
-        } else { collage.layers.removeAll { $0.id == selected }; selected = nil }
+        collage.layers.removeAll { $0.id == selected }; selected = nil
     }
 }
 
@@ -291,7 +325,10 @@ extension UIImage {
 struct WallpaperSize: Codable, Equatable {
     var width: Int = 1080
     var height: Int = 1920
+    static let range = 320...6000
     var size: CGSize { CGSize(width: min(6000, max(320, width)), height: min(6000, max(320, height))) }
+    /// The dimensions actually used for the canvas and export.
+    var clamped: WallpaperSize { WallpaperSize(width: Int(size.width), height: Int(size.height)) }
     var ratio: CGFloat { size.width / size.height }
     @MainActor static var thisDevice: WallpaperSize {
         let pixels = UIScreen.main.nativeBounds.size
@@ -350,6 +387,9 @@ struct SavedTemplate: Identifiable, Codable {
         self.name = name
         layout = collage
         layout.homeScreenGuide = nil
+        // Templates keep colors, not photos, so they stay small.
+        layout.backgroundPhoto = nil
+        if layout.backdrop == .photo { layout.backdrop = .color }
         layout.templateID = id
         for index in layout.layers.indices where layout.layers[index].isPhoto {
             let layer = layout.layers[index]
@@ -361,9 +401,46 @@ struct SavedTemplate: Identifiable, Codable {
             layout.layers[index].templateSlot = true
         }
     }
+    static let fileURL = URL.documentsDirectory.appending(path: "custom-templates.json")
+    static func load() throws -> [SavedTemplate] {
+        guard FileManager.default.fileExists(atPath: fileURL.path) else { return [] }
+        return try JSONDecoder().decode([SavedTemplate].self, from: Data(contentsOf: fileURL))
+    }
+    static func store(_ templates: [SavedTemplate]) throws {
+        try JSONEncoder().encode(templates).write(to: fileURL, options: .atomic)
+    }
     var template: CollageTemplate {
         CollageTemplate(id: id, name: name, format: layout.format, slots: layout.layers.filter(\.isPhoto).map {
             TemplateSlot(x: $0.x, y: $0.y, width: $0.width, height: $0.width * layout.canvasRatio / ($0.crop?.fixedRatio ?? 1))
         }, background: layout.primary, ink: .ink, collection: .custom, savedLayout: layout)
+    }
+}
+
+/// Content-addressed names for photo files, so unchanged photos are written to disk once.
+enum PhotoFileName {
+    nonisolated(unsafe) private static var cache: [Int: [(Data, String)]] = [:]
+    private static let lock = NSLock()
+    static func name(for data: Data) -> String {
+        lock.lock(); defer { lock.unlock() }
+        if let match = cache[data.count]?.first(where: { $0.0 == data }) { return match.1 }
+        let name = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() + ".img"
+        cache[data.count, default: []].append((data, name))
+        if cache.count > 200 { cache.removeAll() }
+        return name
+    }
+}
+
+/// Decoded images shared by every canvas, so photos are not re-decoded on each redraw.
+enum DecodedImages {
+    private final class Entry { let data: Data; let image: UIImage; init(_ d: Data, _ i: UIImage) { data = d; image = i } }
+    private static let cache: NSCache<NSString, Entry> = { let c = NSCache<NSString, Entry>(); c.countLimit = 80; c.totalCostLimit = 320_000_000; return c }()
+    static func image(_ data: Data?, key: String) -> UIImage? {
+        guard let data, !data.isEmpty else { return nil }
+        let cacheKey = "\(key)-\(data.count)" as NSString
+        if let entry = cache.object(forKey: cacheKey), entry.data == data { return entry.image }
+        guard let image = UIImage(data: data) else { return nil }
+        let prepared = image.preparingForDisplay() ?? image
+        cache.setObject(Entry(data, prepared), forKey: cacheKey, cost: Int(prepared.size.width * prepared.size.height * prepared.scale * prepared.scale * 4))
+        return prepared
     }
 }

@@ -8,6 +8,9 @@ struct CanvasView: View {
     var showGrid = false
     var editLayer: (() -> Void)? = nil
     var choosePhoto: ((UUID) -> Void)? = nil
+    @State private var snapGuides = SnapGuides()
+    @State private var pinchStart: CollageLayer?
+    private var selectedIndex: Int? { collage.layers.firstIndex { $0.id == selected } }
     var body: some View {
         GeometryReader { proxy in
             let size = proxy.size
@@ -15,7 +18,7 @@ struct CanvasView: View {
                 background
                     .overlay {
                         if editing, let guide = collage.homeScreenGuide, guide.visible,
-                           let image = UIImage(data:guide.screenshot) {
+                           let image = DecodedImages.image(guide.screenshot, key: "guide") {
                             ZStack {
                                 Color.white
                                 Image(uiImage:image).resizable().opacity(guide.opacity)
@@ -27,8 +30,21 @@ struct CanvasView: View {
                     .overlay { if focusedLayer != nil { Color.gray.opacity(0.65).allowsHitTesting(false) } }
                     .contentShape(Rectangle())
                     .onTapGesture { if editing { selected = nil } }
+                    // Pinch or twist on empty canvas to resize or rotate the selected layer, which helps with small stickers.
+                    .gesture(MagnifyGesture().onChanged { value in
+                        guard let index = selectedIndex else { return }
+                        if pinchStart == nil { pinchStart = collage.layers[index] }
+                        guard let start = pinchStart else { return }
+                        var updated = start; updated.resize(by: value.magnification)
+                        collage.layers[index].width = updated.width; collage.layers[index].fontSize = updated.fontSize
+                    }.onEnded { _ in pinchStart = nil }.simultaneously(with: RotateGesture().onChanged { value in
+                        guard let index = selectedIndex else { return }
+                        if pinchStart == nil { pinchStart = collage.layers[index] }
+                        guard let start = pinchStart else { return }
+                        collage.layers[index].angle = start.angle + value.rotation.degrees
+                    }.onEnded { _ in pinchStart = nil }), including: editing && selected != nil ? .all : .none)
                 ForEach($collage.layers) { $layer in
-                    LayerView(layer: $layer, canvas: size, selected: editing && selected == layer.id, editing: editing, edit: editLayer) {
+                    LayerView(layer: $layer, canvas: size, selected: editing && selected == layer.id, editing: editing, edit: editLayer, snap: { snapGuides = $0 }) {
                         selected = layer.id
                     }
                     .saturation(focusedLayer == nil || focusedLayer == layer.id ? 1 : 0)
@@ -56,6 +72,17 @@ struct CanvasView: View {
             }
             .frame(width: size.width, height: size.height)
             .overlay {
+                if editing && (snapGuides.vertical || snapGuides.horizontal) {
+                    Path { path in
+                        if snapGuides.vertical { path.move(to: CGPoint(x: size.width / 2, y: 0)); path.addLine(to: CGPoint(x: size.width / 2, y: size.height)) }
+                        if snapGuides.horizontal { path.move(to: CGPoint(x: 0, y: size.height / 2)); path.addLine(to: CGPoint(x: size.width, y: size.height / 2)) }
+                    }
+                    .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
+                    .allowsHitTesting(false).accessibilityHidden(true)
+                }
+            }
+            .sensoryFeedback(.alignment, trigger: snapGuides) { _, new in new.vertical || new.horizontal }
+            .overlay {
                 if editing && showGrid {
                     CanvasAlignmentGrid()
                         .stroke(.black.opacity(0.25), lineWidth: 1.5)
@@ -76,7 +103,7 @@ struct CanvasView: View {
         case .gradient: LinearGradient(colors: [collage.primary.color, collage.secondary.color], startPoint: .topLeading, endPoint: .bottomTrailing)
         case .photo:
             GeometryReader { proxy in
-                if let data = collage.backgroundPhoto, let image = UIImage(data: data) {
+                if let image = DecodedImages.image(collage.backgroundPhoto, key: "background") {
                     Image(uiImage: image).resizable().scaledToFill().frame(width: proxy.size.width, height: proxy.size.height).clipped()
                 } else { collage.primary.color }
             }
@@ -90,6 +117,8 @@ struct LayerView: View {
     let selected: Bool
     let editing: Bool
     var edit: (() -> Void)? = nil
+    /// Reports which center lines the layer is snapped to while it is dragged.
+    var snap: ((SnapGuides) -> Void)? = nil
     let select: () -> Void
     @State private var manipulationStart: CollageLayer?
     @State private var manipulation = Manipulation.move
@@ -115,34 +144,36 @@ struct LayerView: View {
                             if edit != nil { handleIcon("pencil").accessibilityLabel("Edit selected layer").offset(x: -22, y: -22) }
                         }
                         .overlay(alignment: .bottomTrailing) {
-                            if !layer.isLocked { handleIcon("arrow.up.left.and.arrow.down.right").accessibilityLabel("Resize selected layer").offset(x: 22, y: 22) }
+                            handleIcon("arrow.up.left.and.arrow.down.right").accessibilityLabel("Resize selected layer").offset(x: 22, y: 22)
                         }
                         .overlay(alignment: .topTrailing) {
-                            if !layer.isLocked { handleIcon("arrow.clockwise").accessibilityLabel("Rotate selected layer").offset(x: 22, y: -22) }
+                            handleIcon("arrow.clockwise").accessibilityLabel("Rotate selected layer").offset(x: 22, y: -22)
                         }
                         .allowsHitTesting(false)
                 }
             }
+            // Set the hit area before rotating so taps and corner handles follow the rotated layer.
+            .contentShape(Rectangle().inset(by: selected ? -22 : 0))
             .scaleEffect(zoom)
             .rotationEffect(.degrees(layer.angle) + rotation)
-            .contentShape(Rectangle().inset(by: selected ? -22 : 0))
-            .gesture(SpatialTapGesture(count: 2, coordinateSpace: .named("collageCanvas")).onEnded { _ in
-                if editing { select(); edit?() }
-            }.exclusively(before: SpatialTapGesture(coordinateSpace: .named("collageCanvas")).onEnded { value in
+            // Single taps select immediately; a double tap still opens the editor.
+            .gesture(SpatialTapGesture(coordinateSpace: .named("collageCanvas")).onEnded { value in
                 guard editing else { return }
                 let point = localPoint(value.location, for: layer)
                 if selected && near(point, x: -measuredSize.width / 2, y: -measuredSize.height / 2) { edit?() }
-                else { select() }
+                else if !selected { select() }
+            }.simultaneously(with: SpatialTapGesture(count: 2, coordinateSpace: .named("collageCanvas")).onEnded { _ in
+                if editing { select(); edit?() }
             }))
-            .simultaneousGesture(moveGesture, including: editing && !layer.isLocked ? .all : .none)
+            .simultaneousGesture(moveGesture, including: editing ? .all : .none)
             .simultaneousGesture(MagnifyGesture()
                 .updating($zoom) { value, state, _ in state = value.magnification }
-                .onChanged { _ in select() }
-                .onEnded { layer.resize(by: $0.magnification) }, including: editing && !layer.isLocked ? .all : .none)
+                .onChanged { _ in if !selected { select() } }
+                .onEnded { layer.resize(by: $0.magnification) }, including: editing ? .all : .none)
             .simultaneousGesture(RotateGesture()
                 .updating($rotation) { value, state, _ in state = value.rotation }
-                .onChanged { _ in select() }
-                .onEnded { layer.angle += $0.rotation.degrees }, including: editing && !layer.isLocked ? .all : .none)
+                .onChanged { _ in if !selected { select() } }
+                .onEnded { layer.angle += $0.rotation.degrees }, including: editing ? .all : .none)
     }
     private func localPoint(_ point: CGPoint, for original: CollageLayer) -> CGPoint {
         let x = point.x - original.x * canvas.width, y = point.y - original.y * canvas.height
@@ -169,6 +200,11 @@ struct LayerView: View {
                     updated.x += value.translation.width / canvas.width
                     updated.y += value.translation.height / canvas.height
                     updated.constrain()
+                    // Snap to the canvas center lines within a few points.
+                    var guides = SnapGuides()
+                    if abs(updated.x - 0.5) * canvas.width < 6 { updated.x = 0.5; guides.vertical = true }
+                    if abs(updated.y - 0.5) * canvas.height < 6 { updated.y = 0.5; guides.horizontal = true }
+                    snap?(guides)
                     layer.x = updated.x; layer.y = updated.y
                 case .resize:
                     let angle = original.angle * .pi / 180
@@ -183,7 +219,7 @@ struct LayerView: View {
                     let end = atan2(value.location.y - cy, value.location.x - cx)
                     layer.angle = original.angle + (end - start) * 180 / .pi
                 }
-            }.onEnded { _ in manipulationStart = nil }
+            }.onEnded { _ in manipulationStart = nil; snap?(SnapGuides()) }
     }
     private func handleIcon(_ symbol: String) -> some View {
         Image(systemName: symbol).font(.system(size: 13, weight: .bold))
@@ -194,7 +230,7 @@ struct LayerView: View {
     }
     @ViewBuilder private var content: some View {
         if layer.isPhoto {
-            let image = layer.photo.flatMap { UIImage(data: $0) } ?? SlotPlaceholder.image
+            let image = DecodedImages.image(layer.photo, key: layer.id.uuidString) ?? SlotPlaceholder.image
             FramedPhoto(image: image, layer: layer, width: canvas.width * layer.width, unit: unit)
         } else if layer.object != nil {
             CollageObjectView(layer: layer, width: canvas.width * layer.width)
@@ -209,6 +245,11 @@ struct LayerView: View {
                 .background(layer.captionPaper?.color ?? .clear)
         }
     }
+}
+
+struct SnapGuides: Equatable {
+    var vertical = false
+    var horizontal = false
 }
 
 struct CroppedPhoto: View {

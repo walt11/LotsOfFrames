@@ -12,9 +12,9 @@ final class LotsOfFramesTests: XCTestCase {
         XCTAssertEqual(template.makeCollage().layers[0].x, original.layers[0].x)
         XCTAssertEqual(template.makeCollage().layers[0].width, original.layers[0].width)
         let project = CollageProject(name: "Regression project", collage: edited)
-        defer { try? FileManager.default.removeItem(at: project.url) }
+        defer { try? project.delete() }
         try project.save()
-        let restored = try JSONDecoder().decode(CollageProject.self, from: Data(contentsOf: project.url))
+        let restored = try CollageProject.load(from: project.url)
         XCTAssertEqual(restored.id, project.id)
         XCTAssertEqual(restored.name, project.name)
         XCTAssertEqual(restored.collage, edited)
@@ -47,7 +47,6 @@ final class LotsOfFramesTests: XCTestCase {
         let original = locked
         locked.resize(by: 2)
         XCTAssertEqual(locked.width, original.width * 2)
-        XCTAssertFalse(locked.isLocked)
     }
     @MainActor func testUndoRedoRestoresObjectsAndPreservesCanvasSettings() {
         let studio = Studio()
@@ -150,7 +149,6 @@ final class LotsOfFramesTests: XCTestCase {
                 if expected.isPhoto { expected.photoPlaceholder = true }
                 expected.templateSlot = nil
                 XCTAssertEqual(layer, expected, template.name)
-                XCTAssertFalse(layer.isLocked)
             }
             let after = ImageRenderer(content: CanvasView(collage: .constant(collage), selected: .constant(nil), editing: false).frame(width: 300, height: 300 / collage.canvasRatio))
             XCTAssertEqual(beforeData, try XCTUnwrap(after.uiImage?.pngData()), template.name)
@@ -222,10 +220,9 @@ final class LotsOfFramesTests: XCTestCase {
         let screenshot = UIGraphicsImageRenderer(size:CGSize(width:100,height:200)).image { context in
             UIColor.red.setFill(); context.fill(CGRect(x:0,y:0,width:100,height:200))
         }
-        let guide = HomeScreenGuide(screenshot:try XCTUnwrap(screenshot.pngData()),size:WallpaperSize(width:1170,height:2532),areas:[HomeArea(x:0.2,y:0.2,width:0.2,height:0.1)])
+        let guide = HomeScreenGuide(screenshot:try XCTUnwrap(screenshot.pngData()),size:WallpaperSize(width:1170,height:2532))
         collage.applyHomeGuide(guide)
         XCTAssertEqual(collage.layers.map(\.id),original.map(\.id))
-        XCTAssertTrue(collage.layers.allSatisfy { !$0.isLocked })
         XCTAssertEqual(collage.exportSize,CGSize(width:1170,height:2532))
         XCTAssertEqual(try JSONDecoder().decode(Collage.self,from:JSONEncoder().encode(collage)),collage)
         func render(_ value: Collage) -> Data? {
@@ -247,7 +244,7 @@ final class LotsOfFramesTests: XCTestCase {
             ImageRenderer(content:CanvasView(collage:.constant(value),selected:.constant(nil),editing:true).frame(width:200,height:250)).uiImage?.pngData()
         }
         let background = try XCTUnwrap(render(collage))
-        collage.homeScreenGuide = HomeScreenGuide(screenshot:try XCTUnwrap(image.pngData()),size:WallpaperSize(width:100,height:200),areas:[])
+        collage.homeScreenGuide = HomeScreenGuide(screenshot:try XCTUnwrap(image.pngData()),size:WallpaperSize(width:100,height:200))
         XCTAssertNotEqual(background,try XCTUnwrap(render(collage)))
         collage.homeScreenGuide?.visible = false
         XCTAssertEqual(background,try XCTUnwrap(render(collage)))
@@ -398,7 +395,7 @@ final class LotsOfFramesTests: XCTestCase {
             let collage = template.makeCollage()
             XCTAssertEqual(collage.emptySlots, template.slots.count)
             XCTAssertEqual(collage.photoCount, 0)
-            XCTAssertTrue(collage.layers.filter(\.isPhoto).allSatisfy { !$0.isLocked })
+            XCTAssertTrue(collage.layers.filter(\.isPhoto).allSatisfy(\.isPhoto))
             XCTAssertEqual(collage.layers.filter { !$0.isPhoto }.count, template.captions.count)
             layouts.insert(template.slots.map { "\($0.x),\($0.y),\($0.width),\($0.height),\($0.angle)" }.joined(separator: ";"))
             for (layer, slot) in zip(collage.layers, template.slots) {
@@ -474,4 +471,66 @@ final class LotsOfFramesTests: XCTestCase {
         XCTAssertEqual(decoded.emptySlots, 4)
     }
 
+    func testPhotosAreStoredBesideProjectAndRestored() throws {
+        var collage = Collage()
+        _ = collage.addPhoto(Data([1, 2, 3]))
+        _ = collage.addPhoto(Data([4, 5, 6]))
+        collage.backgroundPhoto = Data([7, 8])
+        collage.homeScreenGuide = HomeScreenGuide(screenshot: Data([9]), size: WallpaperSize())
+        var project = CollageProject(name: "Files", collage: collage)
+        defer { try? project.delete() }
+        try project.save()
+        let json = try String(decoding: Data(contentsOf: project.url), as: UTF8.self)
+        XCTAssertFalse(json.contains(Data([1, 2, 3]).base64EncodedString()))
+        XCTAssertEqual(try CollageProject.load(from: project.url).collage, collage)
+        let listed = try CollageProject.load(from: project.url, photos: false)
+        XCTAssertNil(listed.collage.layers[0].photo)
+        XCTAssertTrue(listed.collage.layers.allSatisfy(\.isPhoto))
+        // Saving a listed (photo-less) project, as rename does, keeps its photos.
+        var renamed = listed; renamed.name = "Renamed"
+        try renamed.save()
+        XCTAssertEqual(try CollageProject.load(from: project.url).collage, collage)
+        // Removed photos are cleaned up.
+        project.collage.layers.removeLast()
+        try project.save()
+        let files = try FileManager.default.contentsOfDirectory(atPath: project.assetsDirectory.path).filter { $0.hasSuffix(".img") }
+        XCTAssertEqual(files.count, 3)
+    }
+    @MainActor func testTemplateAndBlankSlateUndoRestoreTheWholeCanvas() {
+        let studio = Studio()
+        var start = Collage(); start.primary = .peach; start.backdrop = .color
+        _ = start.addPhoto(Data([1]))
+        studio.collage = start
+        let before = studio.collage
+        let template = CollageTemplate.decorative.first { $0.format == .landscape }!
+        studio.replaceCanvas { $0 = template.makeCollage(photos: [Data([1])]) }
+        XCTAssertEqual(studio.collage.format, .landscape)
+        studio.undo()
+        XCTAssertEqual(studio.collage, before)
+        studio.redo()
+        XCTAssertEqual(studio.collage.format, .landscape)
+        studio.undo()
+        studio.resetCanvas()
+        XCTAssertEqual(studio.collage.primary, .white)
+        studio.undo()
+        XCTAssertEqual(studio.collage, before)
+    }
+    func testCanvasChangesKeepFramesInPlaceAndExportCanSkipEmptyFrames() {
+        var collage = CollageTemplate.decorative[0].makeCollage()
+        let slot = collage.layers[0]
+        collage.changeCanvas(to: .square)
+        XCTAssertEqual(collage.layers[0].x, slot.x)
+        XCTAssertEqual(collage.layers[0].crop!.fixedRatio!, slot.crop!.fixedRatio! * (1 / CanvasFormat.portrait.ratio), accuracy: 0.0001)
+        collage.changeCanvas(to: .wallpaper, wallpaper: WallpaperSize(width: 100, height: 99999))
+        XCTAssertEqual(collage.exportSize, CGSize(width: 320, height: 6000))
+        XCTAssertEqual(collage.withoutEmptyFrames.emptySlots, 0)
+        XCTAssertEqual(collage.emptySlots, 1)
+    }
+    func testSavedTemplatesDropBackgroundPhotos() {
+        var collage = Collage(); collage.backdrop = .photo; collage.backgroundPhoto = Data([1])
+        _ = collage.addPhoto(Data([2]))
+        let saved = SavedTemplate(name: "No photos", collage: collage)
+        XCTAssertNil(saved.layout.backgroundPhoto)
+        XCTAssertEqual(saved.layout.backdrop, .color)
+    }
 }

@@ -74,12 +74,15 @@ struct PaperTextureView: View {
                 context.stroke(vertical,with:.color(.white.opacity(0.18)),lineWidth:max(0.4,size.width/1000))
             }
             if texture == .kraft {
+                // One combined path draws all fibers in a single fill.
+                var fibers = Path()
+                let r = max(0.4,size.width/1000)
                 for index in 0..<750 {
                     let x = CGFloat((index*73)%997)/997*size.width
                     let y = CGFloat((index*137)%991)/991*size.height
-                    let r = max(0.4,size.width/1000)
-                    context.fill(Path(ellipseIn:CGRect(x:x,y:y,width:r,height:r)),with:.color(.black.opacity(0.08)))
+                    fibers.addEllipse(in: CGRect(x:x,y:y,width:r,height:r))
                 }
+                context.fill(fibers,with:.color(.black.opacity(0.08)))
             }
         }
     }
