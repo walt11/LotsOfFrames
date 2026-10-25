@@ -386,7 +386,19 @@ enum PhotoBorderStyle: String, Codable, CaseIterable {
     static var pictureFrames: [Self] { allCases.filter(\.isPictureFrame) }
 }
 
-enum PhotoAccent: String, Codable, CaseIterable { case tape, pin, clip }
+enum PhotoAccent: String, Codable, CaseIterable {
+    case tape, pin, clip, stripedTape, photoCorners, binderClip, bow, heartSeal, waxSeal
+    var title: String {
+        switch self {
+        case .stripedTape: "Striped tape"
+        case .photoCorners: "Photo corners"
+        case .binderClip: "Binder clip"
+        case .heartSeal: "Heart seal"
+        case .waxSeal: "Wax seal"
+        default: rawValue.capitalized
+        }
+    }
+}
 enum PaperTexture: String, Codable, CaseIterable { case plain = "Plain", linen = "Linen", ruled = "Notebook", kraft = "Kraft" }
 
 struct SavedTemplate: Identifiable, Codable {

@@ -7,9 +7,9 @@
   "testingAudience": "internal",
   "feedbackEmail": "LotsOfFrames@jwalter.net",
   "betaDescription": "Create personal photo collages and device wallpapers with freeform photos, customizable frames, text, shapes, emojis, and decorations. Start with a template or a blank canvas, fine-tune crops and placement, and export your finished collage to Photos.",
-  "whatToTest": "New Projects library with autosave, draft migration, template starts, rename, duplicate, and multi-select deletion. Templates are freely editable. Test canvas size previews and keyboard dismissal, empty-frame photo picking, expanded Stickers, object-only Undo/Redo, grid and Home Screen guides, compact position sliders, full-screen margins, and image export.",
+  "whatToTest": "The bottom toolbar now offers Photos, Text, Stickers, Templates, and Backgrounds in the orange accent color. Projects is at the top left. Backgrounds contains only photo, color, gradient, and texture controls; canvas sizing stays under Canvas. Try six new photo decorations: striped tape, photo corners, binder clip, bow, heart seal, and wax seal. Each decoration has a visual example in the selection list. Check decoration colors, saving custom templates, and reopening projects.",
   "reviewNotes": "No sign-in or demo account is required. Photo editing and saved drafts are local to the device. Users select photos with the system photo picker. Saving to Photos requests add-only access. Home Screen screenshots are editing guides and are excluded from exports.",
   "appStoreConnectAppId": "6826859184",
   "internalGroupId": "34e3fbbb-500e-43de-b656-ebf15aac16a6",
-  "build": "2"
+  "build": "5"
 }

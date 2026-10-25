@@ -163,12 +163,18 @@ struct LayerInspector: View {
                     framePreviews("Decorative", styles: PhotoBorderStyle.decorativeFrames)
                     adjustment("Thickness", value: $layer.border, range: 0...60)
                     ColorPicker((layer.borderStyle?.isPictureFrame ?? false) ? "Mat color" : "Frame color", selection: paintBinding($layer.borderColor))
-                    Picker("Photo decoration", selection: $layer.photoAccent) {
-                        Text("None").tag(nil as PhotoAccent?)
-                        ForEach(PhotoAccent.allCases, id: \.self) { Text($0.rawValue.capitalized).tag(Optional($0)) }
+                    NavigationLink {
+                        List { PhotoDecorationList(selection: $layer.photoAccent, color: (layer.accentColor ?? .peach).color) }
+                            .navigationTitle("Photo decorations")
+                    } label: {
+                        HStack {
+                            Text("Photo decoration")
+                            Spacer()
+                            PhotoDecorationPreview(accent: layer.photoAccent, color: (layer.accentColor ?? .peach).color)
+                        }
                     }.accessibilityIdentifier("photoDecoration")
                     if layer.photoAccent != nil {
-                        ColorPicker("Tape / pin / clip color", selection: Binding(get: { (layer.accentColor ?? .peach).color }, set: { layer.accentColor = Paint($0) }))
+                        ColorPicker("Decoration color", selection: Binding(get: { (layer.accentColor ?? .peach).color }, set: { layer.accentColor = Paint($0) }))
                     }
                     adjustment("Rounded corners", value: $layer.corner, range: 0...100)
                 }

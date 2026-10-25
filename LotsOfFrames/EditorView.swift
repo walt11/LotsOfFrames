@@ -29,7 +29,7 @@ struct EditorView: View {
     @AppStorage("exportJPEG") private var exportJPEG = false
     /// Set when an export was requested while frames are still empty; true means Save to Photos.
     @State private var emptyFrameExport: Bool?
-    enum Panel: String, Identifiable { case background, selection, layers, templates, objects, homeGuide; var id: String { rawValue } }
+    enum Panel: String, Identifiable { case background, canvas, decorations, selection, layers, templates, objects, homeGuide; var id: String { rawValue } }
     struct ShareFile: Identifiable { let id = UUID(); let url: URL }
     private let paper = Color(red: 0.97, green: 0.96, blue: 0.93)
     var body: some View {
@@ -62,7 +62,7 @@ struct EditorView: View {
                             }
                             Spacer()
                             Menu {
-                                Button("Background & size…", systemImage: "circle.lefthalf.filled") { sheet = .background }
+                                Button("Canvas size…", systemImage: "aspectratio") { sheet = .canvas }
                                 Button("Templates…", systemImage: "square.grid.2x2") { sheet = .templates }
                                 Button("Home Screen screenshot…", systemImage: "iphone") { sheet = .homeGuide }
                             } label: {
@@ -105,6 +105,13 @@ struct EditorView: View {
                             studio.replaceCanvas { $0.applyHomeGuide(guide) }
                         }
                         case .background: backgroundPanel
+                        case .canvas: canvasPanel
+                        case .decorations:
+                            List {
+                                PhotoDecorationList(selection: Binding(get: {
+                                    studio.collage.layers.first(where: { $0.id == studio.selected })?.photoAccent
+                                }, set: { setSelectedAccent($0) }), color: (studio.collage.layers.first(where: { $0.id == studio.selected })?.accentColor ?? .peach).color)
+                            }
                         case .selection: selectionPanel
                         case .layers: layersPanel
                         case .templates: templatesPanel
@@ -113,10 +120,10 @@ struct EditorView: View {
                         }
                         }
                     }
-                    .navigationTitle(panel == .homeGuide ? "Home Screen screenshot" : panel == .background ? "Set the scene" : panel == .layers ? "Your layers" : panel == .templates ? "Templates" : panel == .objects ? "Add stickers" : "Edit layer")
+                    .navigationTitle(panel == .decorations ? "Photo decorations" : panel == .homeGuide ? "Home Screen screenshot" : panel == .canvas ? "Canvas size" : panel == .background ? "Backgrounds" : panel == .layers ? "Your layers" : panel == .templates ? "Templates" : panel == .objects ? "Add stickers" : "Edit layer")
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar { if panel != .selection { ToolbarItem(placement: .confirmationAction) { Button("Done") { sheet = nil } } } }
-                }.presentationDetents((panel == .selection || panel == .templates || panel == .objects || panel == .homeGuide) ? [.large] : [.medium, .large])
+                }.presentationDetents((panel == .selection || panel == .templates || panel == .objects || panel == .homeGuide || panel == .decorations) ? [.large] : [.medium, .large])
             }
             .photosPicker(isPresented: $choosingFramePhoto, selection: $framePhotoItem, matching: .images)
             .onChange(of: framePhotoItem) { _, item in
@@ -174,8 +181,11 @@ struct EditorView: View {
     private var header: some View {
         HStack(alignment: .center) {
             VStack(alignment: .leading, spacing: 1) {
-                Text("LotsOfFrames").font(.system(size: 28, weight: .regular, design: .serif)).tracking(-1).lineLimit(1).minimumScaleFactor(0.65)
-                Text("MAKE SOMETHING PERSONAL").font(.system(size: 8, weight: .medium, design: .monospaced)).tracking(1.4).foregroundStyle(.secondary)
+                Button { if studio.save(final: true) { dismiss() } } label: {
+                    Label("Projects", systemImage: "chevron.left")
+                        .font(.caption.weight(.semibold)).frame(minHeight: 28)
+                }.accessibilityLabel("Projects")
+                Text("LotsOfFrames").font(.system(size: 25, weight: .regular, design: .serif)).tracking(-1).lineLimit(1).minimumScaleFactor(0.65)
             }
             Spacer()
             Button { studio.undo() } label: { Image(systemName: "arrow.uturn.backward").frame(width: 36, height: 44) }
@@ -227,12 +237,7 @@ struct EditorView: View {
                         Button("To front", systemImage: "square.3.layers.3d.top.filled") { studio.moveSelected(toFront: true) }.accessibilityIdentifier("quickBringToFront")
                         Button("To back", systemImage: "square.3.layers.3d.bottom.filled") { studio.moveSelected(toFront: false) }.accessibilityIdentifier("quickSendToBack")
                         if selectedLayer.isPhoto {
-                            Menu("Decorate") {
-                                Button("None") { setSelectedAccent(nil) }
-                                ForEach(PhotoAccent.allCases, id: \.self) { accent in
-                                    Button(accent.rawValue.capitalized) { setSelectedAccent(accent) }
-                                }
-                            }
+                            Button("Decorate", systemImage: "paperclip") { sheet = .decorations }
                         }
                         Button("Center horizontally", systemImage: "arrow.left.and.right") { updateSelection { $0.x = 0.5 } }
                         Button("Center vertically", systemImage: "arrow.up.and.down") { updateSelection { $0.y = 0.5 } }
@@ -261,13 +266,13 @@ struct EditorView: View {
                     pendingText = CollageLayer()
                 } label: { toolLabel("Text", "textformat") }.accessibilityLabel("Add text")
                 Button { sheet = .objects } label: { toolLabel("Stickers", "sparkles") }.accessibilityLabel("Add stickers")
-                Button { sheet = .layers } label: { toolLabel("Layers", "square.3.layers.3d") }
-                Button { if studio.save(final: true) { dismiss() } } label: { toolLabel("Projects", "folder") }
-                    .accessibilityLabel("Projects")
+                Button { sheet = .templates } label: { toolLabel("Templates", "square.grid.2x2") }
+                Button { sheet = .background } label: { toolLabel("Backgrounds", "rectangle.fill") }
+                    .accessibilityLabel("Backgrounds")
 
             }
             .buttonStyle(.plain)
-            .foregroundStyle(.primary)
+            .foregroundStyle(Color.accentColor)
             .padding(.top, 8).padding(.bottom, 6)
         }.padding(.horizontal, 16).padding(.top, 2)
             // The bar's background reaches the screen edge while its buttons stay clear of the home indicator.
@@ -347,7 +352,7 @@ struct EditorView: View {
         (.cream, .peach), (.peach, Paint(0.97, 0.89, 0.87)), (Paint(0.66, 0.76, 0.69), .cream),
         (Paint(0.65, 0.72, 0.85), Paint(0.97, 0.89, 0.87)), (.ink, Paint(0.36, 0.42, 0.40))
     ]
-    private var backgroundPanel: some View {
+    private var canvasPanel: some View {
         Form {
             Section {
                 Picker("Canvas", selection: canvasFormat) {
@@ -357,6 +362,10 @@ struct EditorView: View {
             } header: { Text("Canvas size") } footer: {
                 Text("Frames keep their place on the canvas when the shape changes. Use Undo to go back.")
             }
+        }
+    }
+    private var backgroundPanel: some View {
+        Form {
             Section {
                 Picker("Background", selection: $studio.collage.backdrop) {
                     ForEach(Backdrop.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
