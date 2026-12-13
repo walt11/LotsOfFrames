@@ -1,89 +1,9 @@
 import SwiftUI
-
-struct CollageProject: Identifiable, Codable {
-    var id = UUID()
-    var name: String
-    var modified = Date()
-    var collage: Collage
-    static var directory: URL { URL.documentsDirectory.appending(path: "Projects", directoryHint: .isDirectory) }
-    var url: URL { Self.directory.appending(path: "\(id.uuidString).json") }
-    /// Photos and the thumbnail live beside the JSON so autosaves stay small.
-    var assetsDirectory: URL { Self.directory.appending(path: id.uuidString, directoryHint: .isDirectory) }
-    var thumbnailURL: URL { assetsDirectory.appending(path: "thumbnail.jpg") }
-    func save() throws {
-        let fm = FileManager.default
-        try fm.createDirectory(at: assetsDirectory, withIntermediateDirectories: true)
-        var stored = self
-        var used: Set<String> = []
-        func store(_ data: Data?, existing: String?) throws -> String? {
-            guard let data, !data.isEmpty else {
-                if let existing { used.insert(existing) }
-                return existing
-            }
-            let name = PhotoFileName.name(for: data)
-            let file = assetsDirectory.appending(path: name)
-            if !fm.fileExists(atPath: file.path) { try data.write(to: file, options: .atomic) }
-            used.insert(name)
-            return name
-        }
-        for index in stored.collage.layers.indices {
-            let layer = stored.collage.layers[index]
-            stored.collage.layers[index].photoFile = try store(layer.photo, existing: layer.photoFile)
-            stored.collage.layers[index].photo = nil
-        }
-        stored.collage.backgroundPhotoFile = try store(stored.collage.backgroundPhoto, existing: stored.collage.backgroundPhotoFile)
-        stored.collage.backgroundPhoto = nil
-        if let guide = stored.collage.homeScreenGuide {
-            stored.collage.homeScreenGuide?.screenshotFile = try store(guide.screenshot, existing: guide.screenshotFile)
-            stored.collage.homeScreenGuide?.screenshot = Data()
-        }
-        try JSONEncoder().encode(stored).write(to: url, options: .atomic)
-        // Remove photos that are no longer used by this project.
-        for file in (try? fm.contentsOfDirectory(at: assetsDirectory, includingPropertiesForKeys: nil)) ?? []
-        where file.pathExtension == "img" && !used.contains(file.lastPathComponent) {
-            try? fm.removeItem(at: file)
-        }
-    }
-    /// Loads a project. Without photos, only the name, date, and layout are read (for the Projects list).
-    static func load(from url: URL, photos: Bool = true) throws -> CollageProject {
-        var project = try JSONDecoder().decode(CollageProject.self, from: Data(contentsOf: url))
-        guard photos else { return project }
-        let folder = project.assetsDirectory
-        func read(_ name: String?) throws -> Data? {
-            guard let name else { return nil }
-            return try Data(contentsOf: folder.appending(path: name))
-        }
-        for index in project.collage.layers.indices {
-            if project.collage.layers[index].photo == nil, let data = try read(project.collage.layers[index].photoFile) {
-                project.collage.layers[index].photo = data
-            }
-            project.collage.layers[index].photoFile = nil
-        }
-        if project.collage.backgroundPhoto == nil { project.collage.backgroundPhoto = try read(project.collage.backgroundPhotoFile) }
-        project.collage.backgroundPhotoFile = nil
-        if let guide = project.collage.homeScreenGuide {
-            if guide.screenshot.isEmpty, let data = try read(guide.screenshotFile) { project.collage.homeScreenGuide?.screenshot = data }
-            project.collage.homeScreenGuide?.screenshotFile = nil
-        }
-        return project
-    }
-    func delete() throws {
-        let fm = FileManager.default
-        try fm.removeItem(at: url)
-        try? fm.removeItem(at: assetsDirectory)
-    }
-    @MainActor func saveThumbnail() throws {
-        let width: CGFloat = 400 * min(1, collage.canvasRatio)
-        let renderer = ImageRenderer(content: CanvasView(collage: .constant(collage), selected: .constant(nil), editing: false)
-            .frame(width: width, height: (width / collage.canvasRatio).rounded()))
-        renderer.scale = 2
-        guard let data = renderer.uiImage?.jpegData(compressionQuality: 0.8) else { return }
-        try FileManager.default.createDirectory(at: assetsDirectory, withIntermediateDirectories: true)
-        try data.write(to: thumbnailURL, options: .atomic)
-    }
-}
+import UniformTypeIdentifiers
 
 struct ProjectsView: View {
+    @State private var search = ""
+    @State private var sortByName = false
     @State private var projects: [CollageProject] = []
     @State private var active: CollageProject?
     @State private var creating = false
@@ -99,31 +19,39 @@ struct ProjectsView: View {
     @State private var selecting = false
     @State private var selectedProjects: Set<UUID> = []
     @State private var confirmBatchDelete = false
+    @State private var recovering = false
+    @State private var importingBackup = false
+    @State private var backupShare: EditorView.ShareFile?
+    @State private var backupURL: URL?
+    @State private var loading = false
+    @State private var savingNewProject = false
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 22) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("LotsOfFrames")
-                            .font(.system(size: 34, weight: .regular, design: .serif))
-                            .accessibilityAddTraits(.isHeader)
-                        Text("Your photos. Your space.").font(.subheadline).foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 24) {
+                    HStack(alignment: .top) {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("LotsOfFrames").font(.largeTitle.bold()).tracking(-1).accessibilityAddTraits(.isHeader)
+                            Text("A space for your ideas.").foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Menu {
+                            Button("Import backup", systemImage: "square.and.arrow.down") { importingBackup = true }
+                            Button("Recently Deleted", systemImage: "trash") { recovering = true }
+                            Toggle("Sort by name", isOn: $sortByName)
+                        } label: { Image(systemName: "ellipsis").font(.title3).frame(width: 44, height: 44).background(.white, in: Circle()) }
+                        .accessibilityLabel("Project library options")
                     }
-                    Button { name = ""; canvasFormat = .portrait; wallpaperSize = .thisDevice; creating = true } label: {
-                        Label("New project", systemImage: "plus.circle.fill")
-                            .font(.headline).frame(maxWidth: .infinity).padding(20)
-                            .foregroundStyle(.white).background(Color.accentColor, in: RoundedRectangle(cornerRadius: 18))
-                    }
-                    if projects.isEmpty {
-                        ContentUnavailableView("Make something personal", systemImage: "photo.on.rectangle.angled", description: Text("Start with a blank canvas or choose a template. Your projects save automatically on this device."))
-                    }
+                    Button { name = ""; templates = false; canvasFormat = .portrait; wallpaperSize = .thisDevice; creating = true } label: {
+                        Label("New project", systemImage: "plus")
+                    }.buttonStyle(StudioPrimaryButton())
                     if !projects.isEmpty {
+                        StudioSearch(prompt: "Search projects", text: $search)
                         HStack {
                             Text(selecting ? "\(selectedProjects.count) selected" : "Your projects").font(.title2.bold())
                             Spacer()
-                            if selecting {
-                                Button("Done") { selecting = false; selectedProjects.removeAll() }
-                            }
+                            if selecting { Button("Done") { selecting = false; selectedProjects.removeAll() } }
+                            else { Text("\(projects.count)").foregroundStyle(.secondary) }
                         }
                         if selecting {
                             HStack {
@@ -131,104 +59,101 @@ struct ProjectsView: View {
                                     selectedProjects = selectedProjects.count == projects.count ? [] : Set(projects.map(\.id))
                                 }
                                 Spacer()
-                                Button("Delete (\(selectedProjects.count))", systemImage: "trash", role: .destructive) { confirmBatchDelete = true }
-                                    .disabled(selectedProjects.isEmpty)
+                                Button("Delete (\(selectedProjects.count))", systemImage: "trash", role: .destructive) { confirmBatchDelete = true }.disabled(selectedProjects.isEmpty)
                             }.font(.subheadline)
                         }
                     }
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 150))], spacing: 18) {
-                        ForEach(projects) { project in
-                            Button {
-                                if selecting {
-                                    if selectedProjects.contains(project.id) { selectedProjects.remove(project.id) }
-                                    else { selectedProjects.insert(project.id) }
-                                } else { open(project) }
-                            } label: {
-                                VStack(alignment: .leading, spacing: 8) {
-                                    ProjectThumbnail(project: project)
-                                        .frame(height: 170).frame(maxWidth: .infinity)
-                                        .background(.white).clipShape(RoundedRectangle(cornerRadius: 12))
-                                    HStack(alignment: .top) {
-                                        VStack(alignment: .leading, spacing: 4) {
-                                            Text(project.name).font(.headline).foregroundStyle(Color(red: 0.16, green: 0.17, blue: 0.18)).lineLimit(2)
-                                            Text(project.modified, style: .date).font(.caption).foregroundStyle(Color(red: 0.36, green: 0.37, blue: 0.39))
-                                        }
-                                        Spacer(minLength: 0)
-                                        if !selecting {
-                                            Menu { projectActions(project) } label: {
-                                                Image(systemName: "ellipsis.circle").font(.title3).frame(width: 36, height: 36)
-                                            }.accessibilityLabel("Actions for \(project.name)")
-                                        }
+                    if loading { ProgressView("Loading projects…").frame(maxWidth: .infinity) }
+                    if projects.isEmpty && !loading {
+                        ContentUnavailableView("Your next idea starts here", systemImage: "rectangle.stack", description: Text("Create a collage or wallpaper. Your work saves automatically as you go."))
+                    } else if visibleProjects.isEmpty && !loading {
+                        ContentUnavailableView.search(text: search)
+                    }
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 155), spacing: 16)], spacing: 20) {
+                        ForEach(visibleProjects) { project in
+                            VStack(alignment: .leading, spacing: 0) {
+                                Button {
+                                    if selecting {
+                                        if selectedProjects.contains(project.id) { selectedProjects.remove(project.id) }
+                                        else { selectedProjects.insert(project.id) }
+                                    } else { open(project) }
+                                } label: {
+                                    VStack(alignment: .leading, spacing: 12) {
+                                        ProjectThumbnail(project: project)
+                                            .frame(height: 185).frame(maxWidth: .infinity)
+                                            .background(StudioDesign.workspace).clipShape(RoundedRectangle(cornerRadius: 14))
+                                            .overlay(alignment: .topTrailing) {
+                                                if selecting { Image(systemName: selectedProjects.contains(project.id) ? "checkmark.circle.fill" : "circle").font(.title2).background(.white, in: Circle()).padding(10) }
+                                            }
+                                        Text(project.name).font(.headline).foregroundStyle(StudioDesign.ink).lineLimit(2)
+                                    }.contentShape(Rectangle())
+                                }.buttonStyle(.plain).accessibilityLabel(project.name)
+                                    .accessibilityValue(selecting ? (selectedProjects.contains(project.id) ? "Selected" : "Not selected") : "")
+                                HStack {
+                                    Text(project.modified, style: .date).font(.caption).foregroundStyle(.secondary)
+                                    Spacer(minLength: 0)
+                                    if !selecting {
+                                        Menu { projectActions(project) } label: { Image(systemName: "ellipsis").frame(width: 40, height: 40) }.accessibilityLabel("Actions for \(project.name)")
                                     }
-                                }.padding(12).background(.white, in: RoundedRectangle(cornerRadius: 18))
-                                     .overlay { RoundedRectangle(cornerRadius: 18).stroke(selectedProjects.contains(project.id) ? Color.accentColor : Color.black.opacity(0.12), lineWidth: selectedProjects.contains(project.id) ? 3 : 1) }
-                                    .overlay(alignment: .topTrailing) {
-                                        if selecting {
-                                            Image(systemName: selectedProjects.contains(project.id) ? "checkmark.circle.fill" : "circle")
-                                                .font(.title2).foregroundStyle(Color.accentColor)
-                                                .background(.white, in: Circle()).padding(8)
-                                        }
-                                    }
-                            }.buttonStyle(.plain)
-                                .accessibilityValue(selecting ? (selectedProjects.contains(project.id) ? "Selected" : "Not selected") : "")
+                                }
+                            }.padding(12).background(.white, in: RoundedRectangle(cornerRadius: 20))
+                                .overlay(RoundedRectangle(cornerRadius: 20).stroke(selectedProjects.contains(project.id) ? StudioDesign.accent : .clear, lineWidth: 2))
                                 .contextMenu { if !selecting { projectActions(project) } }
                         }
                     }
                     Text("© \(String(Calendar.current.component(.year, from: Date()))) John Walter. All rights reserved.")
-                        .font(.system(size: 10))
-                        .foregroundStyle(Color(red: 0.36, green: 0.37, blue: 0.39))
-                        .frame(maxWidth: .infinity)
-                }.padding(20)
+                        .font(.caption2).foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(.top, 8)
+                }.padding(24).frame(maxWidth: 1100).frame(maxWidth: .infinity)
             }
-            .background(Color(red: 0.95, green: 0.95, blue: 0.94))
-            .foregroundStyle(Color(red: 0.16, green: 0.17, blue: 0.18))
+            .background(StudioDesign.workspace)
+            .foregroundStyle(StudioDesign.ink)
             .toolbar(.hidden, for: .navigationBar)
             .onAppear { reload() }
+            .sheet(isPresented: $recovering, onDismiss: { reload() }) { RecoveryView() }
+            .sheet(item: $backupShare, onDismiss: {
+                if let backupURL { try? FileManager.default.removeItem(at: backupURL) }; backupURL = nil
+            }) { ActivitySheet(url: $0.url) }
+            .fileImporter(isPresented: $importingBackup, allowedContentTypes: [.json]) { result in
+                Task {
+                    do {
+                        let url = try result.get()
+                        let access = url.startAccessingSecurityScopedResource()
+                        defer { if access { url.stopAccessingSecurityScopedResource() } }
+                        try await Task.detached { try CollageProject.importBackup(url) }.value
+                        reload()
+                    } catch { self.error = "Could not import backup. \(error.localizedDescription)" }
+                }
+            }
             .fullScreenCover(item: $active, onDismiss: { reload() }) { project in EditorView(project: project) }
             .sheet(isPresented: $creating, onDismiss: {
                 if let project = pendingOpen { pendingOpen = nil; active = project }
             }) {
                 NavigationStack {
-                    Form {
-                        Section("Project name") { TextField("Untitled project", text: $name) }
-                        Section("Canvas size") {
-                            Picker("Format", selection: $canvasFormat) {
-                                ForEach(CanvasFormat.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                            }
-                            if canvasFormat == .wallpaper { WallpaperControls(size: $wallpaperSize) }
-                            CanvasSizePreview(format: canvasFormat, wallpaper: wallpaperSize)
-                            if canvasFormat == .wallpaper {
-                                NavigationLink {
-                                    WallpaperSetupHelp()
-                                        .navigationTitle("Wallpaper alignment")
-                                        .navigationBarTitleDisplayMode(.inline)
-                                } label: {
-                                    Label("Wallpaper alignment tips", systemImage: "info.circle")
-                                }
-                            }
-                        }
-                        Section {
-                            Button("Blank canvas", systemImage: "rectangle") {
-                                var collage = Collage(); collage.backdrop = .color; collage.primary = .white
-                                create(collage)
-                            }
-                            Button("Choose a template", systemImage: "square.grid.2x2") { templates = true }
-                        } header: { Text("Start with") } footer: {
-                            Text(canvasFormat == .wallpaper ? "Templates keep their own shape. iPhone wallpaper templates use the dimensions above." : "Templates keep their own shape. You can change the canvas size later in the editor’s Background panel.")
-                        }
-                    }.scrollDismissesKeyboard(.interactively)
+                    NewProjectFlow(name: $name, format: $canvasFormat, wallpaper: $wallpaperSize, blank: {
+                        var collage = Collage(); collage.backdrop = .color; collage.primary = .white
+                        create(collage)
+                    }, template: { templates = true })
+                        .disabled(savingNewProject)
+                        .overlay { if savingNewProject { ProgressView("Creating project…").padding(24).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16)) } }
+                        .interactiveDismissDisabled(savingNewProject)
                         .navigationTitle("New project")
                         .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { creating = false } } }
                         .navigationDestination(isPresented: $templates) {
                             TemplateGallery(apply: { template, size in
-                                create(template.makeCollage(wallpaper: size), fallbackName: template.name, keepFormat: true)
+                                create(template.makeCollage(wallpaper: size), fallbackName: template.name)
                             }, customTemplates: customTemplates, deleteCustom: { id in
                                 do {
                                     let updated = customTemplates.filter { $0.id != id }
                                     try SavedTemplate.store(updated)
                                     customTemplates = updated
                                 } catch { self.error = error.localizedDescription }
-                            }, hasContent: false, wallpaper: canvasFormat == .wallpaper ? wallpaperSize.clamped : .thisDevice)
+                            }, renameCustom: { id, name in
+                                do {
+                                    var updated = customTemplates
+                                    if let index = updated.firstIndex(where: { $0.id == id }) { updated[index].name = name }
+                                    try SavedTemplate.store(updated); customTemplates = updated
+                                } catch { self.error = error.localizedDescription }
+                            }, hasContent: false, wallpaper: canvasFormat == .wallpaper ? wallpaperSize.clamped : .thisDevice, targetFormat: canvasFormat)
                                 .navigationTitle("Templates")
                         }
                 }
@@ -237,14 +162,14 @@ struct ProjectsView: View {
                 Button("Delete", role: .destructive) { deleteSelectedProjects() }
                 Button("Cancel", role: .cancel) {}
             } message: {
-                Text("These projects and their photos will be permanently removed from this device. Original templates are kept.")
+                Text("These projects will move to Recently Deleted, where you can restore them. Original templates are kept.")
             }
             .alert("Rename project", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
                 TextField("Project name", text: $name)
                 Button("Save") {
                     guard var project = renaming else { return }
                     project.name = name.trimmingCharacters(in: .whitespacesAndNewlines)
-                    do { try project.save(); reload() } catch { self.error = error.localizedDescription }
+                    Task { do { try await ProjectDisk.shared.save(project); reload() } catch { self.error = error.localizedDescription } }
                     renaming = nil
                 }.disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 Button("Cancel", role: .cancel) { renaming = nil }
@@ -252,41 +177,51 @@ struct ProjectsView: View {
             .alert("Delete project?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })) {
                 Button("Delete", role: .destructive) {
                     guard let project = deleting else { return }
-                    do { try project.delete(); reload() } catch { self.error = error.localizedDescription }
+                    Task { do { try await Task.detached { try project.delete() }.value; reload() } catch { self.error = error.localizedDescription } }
                     deleting = nil
                 }
                 Button("Cancel", role: .cancel) { deleting = nil }
-            } message: { Text("This removes this saved project from this device. Original templates are kept.") }
+            } message: { Text("This moves the project to Recently Deleted. You can restore it later.") }
             .alert("Projects", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
                 Button("OK") { error = nil }
             } message: { Text(error ?? "") }
         }
         .preferredColorScheme(.light)
     }
-    private func deleteSelectedProjects() {
-        var failed: [String] = []
-        for project in projects where selectedProjects.contains(project.id) {
-            do {
-                try project.delete()
-                selectedProjects.remove(project.id)
-            } catch { failed.append(project.name) }
-        }
-        reload()
-        if failed.isEmpty { selecting = false; selectedProjects.removeAll() }
-        else { error = "Could not delete: " + failed.joined(separator: ", ") + ". Please try again." }
+    private var visibleProjects: [CollageProject] {
+        let filtered = projects.filter { search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) }
+        return sortByName ? filtered.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending } : filtered.sorted { $0.modified > $1.modified }
     }
-    /// Blank canvases use the chosen size. Templates keep the shape shown in the gallery.
+    private func deleteSelectedProjects() {
+        let targets = projects.filter { selectedProjects.contains($0.id) }
+        Task {
+            var failed: [String] = []
+            for project in targets {
+                do { try await Task.detached { try project.delete() }.value; selectedProjects.remove(project.id) }
+                catch { failed.append(project.name) }
+            }
+            reload()
+            if failed.isEmpty { selecting = false; selectedProjects.removeAll() }
+            else { error = "Could not delete: " + failed.joined(separator: ", ") }
+        }
+    }
+    /// Both blank canvases and template previews use the chosen destination.
     private func create(_ collage: Collage, fallbackName: String = "Untitled project", keepFormat: Bool = false) {
+        guard !savingNewProject else { return }
+        savingNewProject = true
         let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
         var editable = collage
         if !keepFormat { editable.changeCanvas(to: canvasFormat, wallpaper: wallpaperSize.clamped) }
         if editable.format != .wallpaper { editable.wallpaper = nil }
         editable.convertToFreeform()
         let project = CollageProject(name: title.isEmpty ? fallbackName : title, collage: editable)
-        do {
-            try project.save(); try? project.saveThumbnail()
-            pendingOpen = project; templates = false; creating = false
-        } catch { self.error = error.localizedDescription }
+        Task {
+            defer { savingNewProject = false }
+            do {
+                try await ProjectDisk.shared.save(project)
+                pendingOpen = project; templates = false; creating = false
+            } catch { self.error = error.localizedDescription }
+        }
     }
     @ViewBuilder private func projectActions(_ project: CollageProject) -> some View {
         Button("Select", systemImage: "checkmark.circle") {
@@ -294,60 +229,53 @@ struct ProjectsView: View {
         }
         Button("Rename", systemImage: "pencil") { name = project.name; renaming = project }
         Button("Duplicate", systemImage: "plus.square.on.square") {
-            do {
-                var copy = try CollageProject.load(from: project.url)
-                copy.id = UUID(); copy.name += " copy"; copy.modified = Date()
-                try copy.save()
-                try? FileManager.default.copyItem(at: project.thumbnailURL, to: copy.thumbnailURL)
-                reload()
-            } catch { self.error = error.localizedDescription }
+            Task {
+                do {
+                    try await Task.detached {
+                        var copy = try CollageProject.load(from: project.url)
+                        copy.id = UUID(); copy.name += " copy"; copy.modified = Date()
+                        try copy.save()
+                        try? FileManager.default.copyItem(at: project.thumbnailURL, to: copy.thumbnailURL)
+                    }.value
+                    reload()
+                } catch { self.error = error.localizedDescription }
+            }
+        }
+        Button("Export project backup", systemImage: "square.and.arrow.up") {
+            Task {
+                do {
+                    let url = try await Task.detached { try project.exportBackup() }.value
+                    backupURL = url; backupShare = EditorView.ShareFile(url: url)
+                } catch { self.error = error.localizedDescription }
+            }
         }
         Button("Delete project", systemImage: "trash", role: .destructive) { deleting = project }
     }
     private func open(_ project: CollageProject) {
-        do { active = try CollageProject.load(from: project.url) }
-        catch { self.error = "This project could not be opened. \(error.localizedDescription)" }
+        guard !loading else { return }
+        loading = true
+        Task {
+            defer { loading = false }
+            do { active = try await Task.detached { try CollageProject.load(from: project.url) }.value }
+            catch { self.error = "This project could not be opened. \(error.localizedDescription)" }
+        }
     }
     private func reload() {
-        do {
-            let fm = FileManager.default
-            try fm.createDirectory(at: CollageProject.directory, withIntermediateDirectories: true)
-            let marker = CollageProject.directory.appending(path: ".draft-migrated")
-            let legacy = URL.documentsDirectory.appending(path: "collage-draft.json")
-            if !fm.fileExists(atPath: marker.path) {
-                if fm.fileExists(atPath: legacy.path) {
-                    var collage = try JSONDecoder().decode(Collage.self, from: Data(contentsOf: legacy))
-                    collage.convertToFreeform()
-                    try CollageProject(name: "My collage", collage: collage).save()
-                }
-                try Data().write(to: marker, options: .atomic)
-            }
-            // A damaged file should not hide the rest of the projects.
-            var unreadable: [String] = []
-            projects = try fm.contentsOfDirectory(at: CollageProject.directory, includingPropertiesForKeys: nil)
-                .filter { $0.pathExtension == "json" }
-                .compactMap { url in
-                    do { return try CollageProject.load(from: url, photos: false) }
-                    catch { unreadable.append(url.lastPathComponent); return nil }
-                }
-                .sorted { $0.modified > $1.modified }
-            // Projects saved before thumbnails existed get one the first time they are listed.
-            for project in projects where !fm.fileExists(atPath: project.thumbnailURL.path) {
-                if let full = try? CollageProject.load(from: project.url) {
-                    try? full.saveThumbnail()
-                    if full.collage.layers.contains(where: { $0.photo != nil }) || full.collage.backgroundPhoto != nil { try? full.save() }
-                }
-            }
-            ProjectThumbnail.invalidate()
-            customTemplates = try SavedTemplate.load()
-            if !unreadable.isEmpty {
-                error = unreadable.count == 1 ? "One project could not be opened and is hidden." : "\(unreadable.count) projects could not be opened and are hidden."
-            }
-        } catch { self.error = error.localizedDescription }
+        loading = true
+        Task {
+            defer { loading = false }
+            do {
+                let result = try await Task.detached { try CollageProject.listProjects() }.value
+                projects = result.0
+                customTemplates = try await Task.detached { try SavedTemplate.load() }.value
+                if !result.1.isEmpty { error = result.1.joined(separator: "\n") }
+            } catch { self.error = error.localizedDescription }
+        }
     }
+
 }
 
-private struct CanvasSizePreview: View {
+struct CanvasSizePreview: View {
     let format: CanvasFormat
     let wallpaper: WallpaperSize
     private var ratio: CGFloat { format == .wallpaper ? wallpaper.ratio : format.ratio }
@@ -368,7 +296,7 @@ private struct CanvasSizePreview: View {
     var body: some View {
         VStack(spacing: 12) {
             GeometryReader { proxy in
-                let height = min(170.0, proxy.size.width / ratio)
+                let height = max(1, min(170.0, max(1, proxy.size.width) / max(0.001, ratio)))
                 let width = height * ratio
                 ZStack {
                     RoundedRectangle(cornerRadius: format == .wallpaper ? 16 : 4)
@@ -396,20 +324,80 @@ private struct CanvasSizePreview: View {
 /// Shows the saved thumbnail, so the Projects list never decodes full-size photos.
 private struct ProjectThumbnail: View {
     let project: CollageProject
-    private static let cache = NSCache<NSString, UIImage>()
-    static func invalidate() { cache.removeAllObjects() }
-    private var image: UIImage? {
-        let key = project.thumbnailURL.path as NSString
-        if let image = Self.cache.object(forKey: key) { return image }
-        guard let image = UIImage(contentsOfFile: project.thumbnailURL.path) else { return nil }
-        Self.cache.setObject(image, forKey: key)
-        return image
-    }
+    @State private var image: UIImage?
     var body: some View {
-        if let image {
-            Image(uiImage: image).resizable().scaledToFit()
-        } else {
-            Image(systemName: "photo.on.rectangle.angled").font(.largeTitle).foregroundStyle(.secondary)
+        Group {
+            if let image { Image(uiImage: image).resizable().scaledToFit() }
+            else { Image(systemName: "photo.on.rectangle.angled").font(.largeTitle).foregroundStyle(.secondary) }
+        }.task(id: project.modified) {
+            if let thumbnail = await Task.detached(operation: { () -> UIImage? in
+                guard let data = try? Data(contentsOf: project.thumbnailURL) else { return nil }
+                return ImagePipeline.thumbnail(data, pixels: 800)
+            }).value { if !Task.isCancelled { image = thumbnail }; return }
+            guard let full = try? await Task.detached(operation: { try CollageProject.load(from: project.url) }).value, !Task.isCancelled else { return }
+            await DecodedImages.prepare(full.collage, pixels: 1200)
+            if let data = await full.thumbnailData(), !Task.isCancelled {
+                image = UIImage(data: data)
+                try? await ProjectDisk.shared.writeThumbnail(data, project: project)
+            }
+        }.onDisappear { image = nil }
+    }
+}
+
+struct RecoveryView: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var projects: [DeletedProjectSummary] = []
+    @State private var error: String?
+    @State private var deleting: DeletedProjectSummary?
+    var body: some View {
+        NavigationStack {
+            List {
+                Text("Deleted projects stay here until you restore them or permanently delete them.").font(.caption).foregroundStyle(.secondary)
+                ForEach(projects) { project in
+                    VStack(alignment: .leading) {
+                        Text(project.name).font(.headline)
+                        HStack {
+                            Button("Restore") { restore(project) }.buttonStyle(.borderless)
+                            Spacer()
+                            Button("Delete permanently", role: .destructive) { deleting = project }.buttonStyle(.borderless)
+                        }
+                    }
+                }
+                if projects.isEmpty { Text("No deleted projects") }
+            }.navigationTitle("Recently Deleted")
+                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+                .task { await reload() }
+                .alert("Permanently delete this project?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })) {
+                    Button("Delete permanently", role: .destructive) {
+                        guard let project = deleting else { return }
+                        Task {
+                            do { try await Task.detached { try FileManager.default.removeItem(at: project.archiveURL ?? CollageProject.deletedURL(project.id)) }.value; await reload() }
+                            catch { self.error = error.localizedDescription }
+                        }
+                        deleting = nil
+                    }
+                    Button("Cancel", role: .cancel) { deleting = nil }
+                } message: { Text("This cannot be undone.") }
+                .alert("Recovery", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) { Button("OK") { error = nil } } message: { Text(error ?? "") }
         }
+    }
+    private func restore(_ project: DeletedProjectSummary) {
+        Task {
+            do { try await Task.detached { try CollageProject.restoreDeleted(project.archiveURL ?? CollageProject.deletedURL(project.id)) }.value; await reload() }
+            catch { self.error = error.localizedDescription }
+        }
+    }
+    private func reload() async {
+        do {
+            projects = try await Task.detached {
+                guard FileManager.default.fileExists(atPath: CollageProject.trashDirectory.path) else { return [DeletedProjectSummary]() }
+                return try FileManager.default.contentsOfDirectory(at: CollageProject.trashDirectory, includingPropertiesForKeys: nil)
+                    .filter { ["json", "deleted"].contains($0.pathExtension) }.map { url in
+                        let metadata = url.pathExtension == "deleted" ? url.appending(path: "project.json") : url
+                        var item = try JSONDecoder().decode(DeletedProjectSummary.self, from: Data(contentsOf: metadata))
+                        item.archiveURL = url; return item
+                    }.sorted { $0.modified > $1.modified }
+            }.value
+        } catch { self.error = error.localizedDescription }
     }
 }

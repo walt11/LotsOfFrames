@@ -41,6 +41,7 @@ struct CollageTemplate: Identifiable {
                     photoIndex += 1
                 }
             }
+            if result.format == .wallpaper, let wallpaper { result.changeCanvas(to: .wallpaper, wallpaper: wallpaper.clamped) }
             result.convertToFreeform()
             return result
         }
@@ -108,6 +109,21 @@ struct TemplateGallery: View {
     let apply: (CollageTemplate, WallpaperSize) -> Void
     var customTemplates: [SavedTemplate] = []
     var deleteCustom: (String) -> Void = { _ in }
+    var renameCustom: (String, String) -> Void = { _, _ in }
+    @AppStorage("favoriteTemplates") private var favoriteIDs = ""
+    @State private var favoritesOnly = false
+    @State private var search = ""
+    @State private var renaming: CollageTemplate?
+    @State private var templateName = ""
+    private var favorites: Set<String> { Set(favoriteIDs.split(separator: "|").map(String.init)) }
+    private func toggleFavorite(_ id: String) {
+        var values = favorites
+        if values.contains(id) { values.remove(id) } else { values.insert(id) }
+        favoriteIDs = values.sorted().joined(separator: "|")
+    }
+    private var filtered: [CollageTemplate] {
+        templates.filter { (collection == nil || $0.collection == collection) && (!favoritesOnly || favorites.contains($0.id)) && (search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) || $0.collection.rawValue.localizedCaseInsensitiveContains(search)) }
+    }
     @State private var deleting: CollageTemplate?
     private var templates: [CollageTemplate] { CollageTemplate.all + customTemplates.map(\.template) }
     @State private var pending: CollageTemplate?
@@ -115,12 +131,19 @@ struct TemplateGallery: View {
     let hasContent: Bool
     /// Size used for iPhone wallpaper templates, both in previews and when applied.
     var wallpaper: WallpaperSize = .thisDevice
+    var targetFormat: CanvasFormat? = nil
     private var wallpaperSize: WallpaperSize { wallpaper }
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                Text("\(templates.count) layouts, ready for your memories").font(.title2.weight(.semibold))
-                Text("Choose a layout, then fill its frames with Photos. Move, resize, recolor, and crop every frame to make it yours. Original templates stay unchanged.").font(.subheadline).foregroundStyle(.secondary)
+                Text("Find your starting point").font(.title.bold())
+                Text("Preview a layout, fill its frames, then make it your own.").font(.subheadline).foregroundStyle(.secondary)
+                HStack {
+                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                    TextField("Search templates", text: $search).accessibilityIdentifier("templateSearch")
+                    Button { favoritesOnly.toggle() } label: { Image(systemName: favoritesOnly ? "star.fill" : "star") }
+                        .accessibilityLabel(favoritesOnly ? "Show all templates" : "Show favorites")
+                }.padding(12).background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 10))
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         collectionButton("All", value: nil)
@@ -130,40 +153,75 @@ struct TemplateGallery: View {
                 if collection == .wallpaper {
                     VStack(alignment: .leading, spacing: 12) {
                         Text("Made for your lock screen").font(.headline)
-                        Text("Photos sit below the clock area. These layouts use \(wallpaperSize.width) × \(wallpaperSize.height) pixels; change the size later in the Background panel.").font(.caption).foregroundStyle(.secondary)
+                        Text("Photos sit below the clock area. These layouts use \(wallpaperSize.width) × \(wallpaperSize.height) pixels; change the size later in the Canvas menu.").font(.caption).foregroundStyle(.secondary)
                     }.padding().background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
                 }
                 if collection == .custom && customTemplates.isEmpty {
-                    ContentUnavailableView("Your layouts belong here", systemImage: "square.grid.2x2", description: Text("Arrange photos on your canvas, then tap Save layout as template above."))
+                    ContentUnavailableView("Your layouts belong here", systemImage: "square.grid.2x2", description: Text("Arrange photos, text, or stickers on your canvas, then tap Save layout as template above."))
                 }
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 145), spacing: 18)], spacing: 22) {
-                    ForEach(templates.filter { collection == nil || $0.collection == collection }) { template in
+                    ForEach(filtered) { template in
                         Button {
-                            if hasContent { pending = template } else { apply(template, wallpaperSize) }
+                            pending = template
                         } label: {
                             VStack(alignment: .leading, spacing: 8) {
-                                CanvasView(collage: .constant(TemplatePreviews.collage(for: template, wallpaper: wallpaperSize)), selected: .constant(nil), editing: false)
+                                CanvasView(collage: .constant(previewCollage(template)), selected: .constant(nil), editing: false)
                                     .frame(height: 175).frame(maxWidth: .infinity).background(Color(.secondarySystemBackground))
                                     .clipShape(RoundedRectangle(cornerRadius: 8))
                                 Text(template.name).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
                                 Text("\(template.slots.count) \(template.slots.count == 1 ? "photo" : "photos") · \(template.format.rawValue)").font(.caption).foregroundStyle(.secondary)
                             }
                         }.buttonStyle(.plain).accessibilityIdentifier("template-" + template.id)
+                        .overlay(alignment: .topTrailing) {
+                            Button { toggleFavorite(template.id) } label: {
+                                Image(systemName: favorites.contains(template.id) ? "star.fill" : "star")
+                                    .padding(10).background(.regularMaterial, in: Circle())
+                            }.padding(4).accessibilityLabel("Favorite " + template.name)
+                        }
                         .contextMenu {
-                            if template.collection == .custom { Button("Delete template", role: .destructive) { deleting = template } }
+                            Button(favorites.contains(template.id) ? "Remove favorite" : "Add favorite") { toggleFavorite(template.id) }
+                            if template.collection == .custom {
+                                Button("Rename template") { templateName = template.name; renaming = template }
+                                Button("Delete template", role: .destructive) { deleting = template }
+                            }
                         }
                     }
                 }
             }.padding(20)
         }
+        .alert("Rename template", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
+            TextField("Template name", text: $templateName)
+            Button("Cancel", role: .cancel) { renaming = nil }
+            Button("Save") { if let renaming { renameCustom(renaming.id, templateName) }; renaming = nil }
+                .disabled(templateName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
         .confirmationDialog("Delete saved template?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible) {
             Button("Delete template", role: .destructive) { if let deleting { deleteCustom(deleting.id) }; deleting = nil }
         } message: { Text("Your current collage will stay unchanged.") }
-        .confirmationDialog("Use \(pending?.name ?? "this template")?", isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }), titleVisibility: .visible) {
-            Button("Use template") { if let pending { apply(pending, wallpaperSize) }; pending = nil }
-        } message: {
-            Text("This replaces the current layout, text, and canvas shape. Up to \(pending?.slots.count ?? 0) existing photos will fill the new frames; any extra photos will be left out. You can Undo this.")
+        .sheet(item: $pending) { template in
+            NavigationStack {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 22) {
+                        CanvasView(collage: .constant(previewCollage(template)), selected: .constant(nil), editing: false)
+                            .aspectRatio(previewCollage(template).canvasRatio, contentMode: .fit)
+                            .frame(maxHeight: 350).frame(maxWidth: .infinity)
+                            .background(StudioDesign.workspace, in: RoundedRectangle(cornerRadius: 18))
+                        Text(template.name).font(.title.bold())
+                        Text("\(template.slots.count) photo frames · Every item is editable").foregroundStyle(.secondary)
+                        if hasContent {
+                            Label("This replaces the layout and text. Your existing photos fill the new frames; extra photos stay on the canvas. You can Undo this change.", systemImage: "info.circle").font(.subheadline).foregroundStyle(.secondary)
+                        } else { Text("Tap an empty frame to choose a photo. Change frames, colors, and positions at any time.").foregroundStyle(.secondary) }
+                        Button("Use template") { pending = nil; apply(template, wallpaperSize) }.buttonStyle(StudioPrimaryButton())
+                    }.padding(24).frame(maxWidth: 650).frame(maxWidth: .infinity)
+                }.navigationTitle("Preview layout").navigationBarTitleDisplayMode(.inline)
+                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { pending = nil } } }
+            }.presentationDetents([.large])
         }
+    }
+    private func previewCollage(_ template: CollageTemplate) -> Collage {
+        var collage = TemplatePreviews.collage(for: template, wallpaper: wallpaperSize)
+        if let targetFormat { collage.changeCanvas(to: targetFormat, wallpaper: wallpaperSize) }
+        return collage
     }
     private func collectionButton(_ title: String, value: TemplateCollection?) -> some View {
         Button { collection = value } label: {
@@ -182,6 +240,7 @@ struct TemplateGallery: View {
         let key = "\(template.id)-\(wallpaper.width)x\(wallpaper.height)"
         if let cached = cache[key] { return cached }
         let collage = template.makeCollage(wallpaper: wallpaper)
+        if cache.count >= 100 { cache.removeAll() }
         cache[key] = collage
         return collage
     }

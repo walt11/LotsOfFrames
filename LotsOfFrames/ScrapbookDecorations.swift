@@ -157,10 +157,12 @@ enum CollageObject: String, Codable, CaseIterable {
     case sparkle = "Sparkles", flower = "Flower", leaf = "Leaf", sun = "Sun", moon = "Moon", cloud = "Cloud", bolt = "Lightning", arrow = "Arrow", butterfly = "Butterfly"
     case oval = "Oval", rectangle = "Rectangle", capsule = "Capsule", pentagon = "Pentagon", hexagon = "Hexagon", octagon = "Octagon", badge = "Scalloped badge", shield = "Shield"
     case balloon = "Balloon", gift = "Gift", crown = "Crown", rainbow = "Rainbow", snowflake = "Snowflake", flame = "Flame", drop = "Raindrop", paw = "Paw print", music = "Music note", camera = "Camera", airplane = "Airplane", umbrella = "Umbrella", pin = "Pushpin", clip = "Paper clip", key = "Key", book = "Book", mug = "Coffee cup", spark = "Starburst"
+    case cross = "Cross"
     case tape = "Tape strip", note = "Paper note", emoji = "Emoji"
     var isShape: Bool { [.circle, .square, .rounded, .triangle, .diamond, .heart, .star, .oval, .rectangle, .capsule, .pentagon, .hexagon, .octagon, .badge, .shield].contains(self) }
     var symbol: String {
         switch self {
+        case .cross: "cross.fill"
         case .oval: "oval.fill"
         case .rectangle: "rectangle.fill"
         case .capsule: "capsule.fill"
@@ -226,6 +228,8 @@ struct CollageObjectView: View {
             if object == .emoji {
                 Text(layer.text).font(.system(size: width * 0.82)).minimumScaleFactor(0.1).lineLimit(1)
                     .frame(width: width, height: width)
+            } else if object == .cross {
+                CrossSticker().fill(layer.textColor.color)
             } else if object == .butterfly {
                 ZStack {
                     ForEach(0..<4) { index in
@@ -240,8 +244,12 @@ struct CollageObjectView: View {
                 TornPaper().fill(layer.textColor.color)
                     .overlay { if object == .tape { Rectangle().fill(.white.opacity(0.15)).padding(.vertical, width * 0.03) } }
             } else {
-                Image(systemName: layer.objectOutline == true && object.isShape ? String(object.symbol.dropLast(5)) : object.symbol)
-                    .resizable().foregroundStyle(layer.textColor.color)
+                if object.isShape {
+                    Image(systemName: layer.objectOutline == true ? String(object.symbol.dropLast(5)) : object.symbol)
+                        .resizable().foregroundStyle(layer.textColor.color)
+                } else {
+                    Image(systemName: object.symbol).resizable().scaledToFit().foregroundStyle(layer.textColor.color)
+                }
             }
         }
         .frame(width: width, height: width * (layer.objectStretch ?? 1))
@@ -320,5 +328,22 @@ struct PhotoDecorationList: View {
                 .accessibilityLabel(accent?.title ?? "None")
                 .accessibilityAddTraits(selection == accent ? [.isSelected] : [])
         }
+    }
+}
+
+struct CrossSticker: Shape {
+    func path(in rect: CGRect) -> Path {
+        let points: [CGPoint] = [
+            CGPoint(x: 0.39, y: 0), CGPoint(x: 0.61, y: 0),
+            CGPoint(x: 0.61, y: 0.28), CGPoint(x: 0.91, y: 0.28),
+            CGPoint(x: 0.91, y: 0.48), CGPoint(x: 0.61, y: 0.48),
+            CGPoint(x: 0.61, y: 1), CGPoint(x: 0.39, y: 1),
+            CGPoint(x: 0.39, y: 0.48), CGPoint(x: 0.09, y: 0.48),
+            CGPoint(x: 0.09, y: 0.28), CGPoint(x: 0.39, y: 0.28)
+        ]
+        var path = Path()
+        path.addLines(points.map { CGPoint(x: rect.minX + $0.x * rect.width, y: rect.minY + $0.y * rect.height) })
+        path.closeSubpath()
+        return path
     }
 }

@@ -3,6 +3,61 @@ import SwiftUI
 @testable import LotsOfFrames
 
 final class LotsOfFramesTests: XCTestCase {
+    func testLayoutApplicationPreservesDestinationAndSurplusPhotos() throws {
+        var collage = Collage()
+        collage.format = .wallpaper
+        collage.wallpaper = WallpaperSize(width: 1206, height: 2622)
+        for index in 0..<12 { _ = collage.addPhoto(Data([UInt8(index + 1)])) }
+        let originals = collage.layers.compactMap(\.photo)
+        collage.applyLayout(CollageTemplate.all[0], wallpaper: WallpaperSize(width: 1206, height: 2622))
+        XCTAssertEqual(collage.format, .wallpaper)
+        XCTAssertEqual(collage.wallpaper, WallpaperSize(width: 1206, height: 2622))
+        XCTAssertEqual(collage.layers.compactMap(\.photo), originals)
+        XCTAssertEqual(Set(collage.layers.map(\.id)).count, collage.layers.count)
+    }
+
+    @MainActor
+    func testBuiltInWallpapersPersistAndRender() throws {
+        XCTAssertEqual(Set(WallpaperDesign.all.map(\.id)).count, 97)
+        let expected = [42, 10, 10, 10, 10, 5, 5, 5]
+        for (collection, count) in zip(WallpaperDesign.collections, expected) {
+            XCTAssertEqual(WallpaperDesign.all.filter { $0.collection == collection }.count, count, collection)
+        }
+        for design in WallpaperDesign.all {
+            var collage = Collage()
+            collage.backdrop = .designs
+            collage.wallpaperDesign = design.id
+            collage.primary = design.base
+            collage.secondary = design.accent
+            let restored = try JSONDecoder().decode(Collage.self, from: JSONEncoder().encode(collage))
+            XCTAssertEqual(restored, collage)
+            let renderer = ImageRenderer(content: WallpaperDesignView(design: design, base: design.base.color, accent: design.accent.color).frame(width: 180, height: 390))
+            let image = try XCTUnwrap(renderer.uiImage)
+            XCTAssertEqual(image.size, CGSize(width: 180, height: 390))
+            let attachment = XCTAttachment(image: image)
+            attachment.name = design.name
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+        var legacy = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(Collage())) as? [String: Any])
+        legacy.removeValue(forKey: "wallpaperDesign")
+        XCTAssertNil(try JSONDecoder().decode(Collage.self, from: JSONSerialization.data(withJSONObject: legacy)).wallpaperDesign)
+    }
+
+    @MainActor
+    func testWallpaperRecoloringAndCanvasFormats() throws {
+        // Every design must still use the selected colors, including special repeat layouts.
+        for design in WallpaperDesign.all {
+            for size in [CGSize(width: 240, height: 240), CGSize(width: 320, height: 180)] {
+                let original = ImageRenderer(content: WallpaperDesignView(design: design, base: design.base.color, accent: design.accent.color).frame(width: size.width, height: size.height))
+                let recolored = ImageRenderer(content: WallpaperDesignView(design: design, base: design.base.color, accent: .purple).frame(width: size.width, height: size.height))
+                let image = try XCTUnwrap(original.uiImage, design.name)
+                XCTAssertEqual(image.size, size, design.name)
+                XCTAssertNotEqual(try XCTUnwrap(image.pngData()), try XCTUnwrap(recolored.uiImage?.pngData()), design.name)
+            }
+        }
+    }
+
     func testProjectRoundTripAndTemplateIndependence() throws {
         let template = CollageTemplate.all[0]
         let original = template.makeCollage()
@@ -35,11 +90,11 @@ final class LotsOfFramesTests: XCTestCase {
         XCTAssertEqual(normal, try render(focus: nil))
         XCTAssertEqual(collage, original)
     }
-    func testResizeAllowsTemplateFramesAndScalesText() {
+    func testResizeAllowsTemplateFramesAndPreservesTextFontSize() {
         var text = CollageLayer()
         text.resize(by: 1.5)
         XCTAssertEqual(text.width, 0.72, accuracy: 0.0001)
-        XCTAssertEqual(text.fontSize, 96)
+        XCTAssertEqual(text.fontSize, 64)
         text.resize(by: 100)
         XCTAssertEqual(text.width, 1.5)
         var locked = CollageLayer()
@@ -580,4 +635,224 @@ final class LotsOfFramesTests: XCTestCase {
         XCTAssertEqual(studio.collage.homeScreenGuide?.visible, false)
     }
 
+    @MainActor func testQuoteReferencePersistenceAndLegacyText() throws {
+        let legacy = CollageLayer(text: "Plain text")
+        let encoded = try JSONEncoder().encode(legacy)
+        let decoded = try JSONDecoder().decode(CollageLayer.self, from: encoded)
+        XCTAssertNil(decoded.textKind)
+        XCTAssertNil(decoded.textAlignment)
+        XCTAssertNil(decoded.reference)
+        var quote = CollageLayer(text: "Make room for something good.")
+        quote.textKind = .quote
+        quote.textAlignment = .right
+        quote.reference = TextReference(text: "A daily reminder", scale: 0.5, color: .peach, italic: true, leadingDash: true, spacing: 0.4)
+        let project = CollageProject(name: "Quote", collage: Collage(layers: [quote]))
+        defer { try? project.delete() }
+        try project.save()
+        XCTAssertEqual(try CollageProject.load(from: project.url).collage.layers[0], quote)
+        let originalScale = quote.reference?.scale
+        quote.resize(by: 1.5)
+        XCTAssertEqual(quote.reference?.scale, originalScale)
+        let template = SavedTemplate(name: "Quote layout", collage: project.collage)
+        XCTAssertEqual(template.layout.layers[0].reference, quote.reference)
+        let renderer = ImageRenderer(content: CanvasView(collage: .constant(project.collage), selected: .constant(nil), editing: false).frame(width: 400, height: 500))
+        XCTAssertNotNil(renderer.uiImage)
+    }
+
+    @MainActor func testAllTypefaceChoicesAreAvailableAndPersist() throws {
+        for typeface in Typeface.allCases {
+            if let name = typeface.postScriptName { XCTAssertNotNil(UIFont(name: name, size: 24), name) }
+            var layer = CollageLayer(text: "A few meaningful words")
+            layer.typeface = typeface
+            XCTAssertEqual(try JSONDecoder().decode(CollageLayer.self, from: JSONEncoder().encode(layer)).typeface, typeface)
+            let renderer = ImageRenderer(content: Text(layer.text).font(typeface.font(size: 24)).frame(width: 300, height: 100))
+            XCTAssertNotNil(renderer.uiImage, typeface.rawValue)
+        }
+    }
+
+    @MainActor func testTextBoxReflowsAtFixedFontSize() throws {
+        var text = CollageLayer(text: "These words wrap onto more lines when the text box becomes narrower.\nExplicit paragraph breaks stay intact.")
+        text.width = 0.8
+        func size(_ layer: CollageLayer) throws -> CGSize {
+            let renderer = ImageRenderer(content: LayerView(layer: .constant(layer), canvas: CGSize(width: 1000, height: 1000), selected: false, editing: false, select: {}).fixedSize())
+            return try XCTUnwrap(renderer.uiImage).size
+        }
+        let wide = try size(text)
+        text.resize(by: 0.5)
+        let narrow = try size(text)
+        XCTAssertEqual(text.fontSize, 64)
+        XCTAssertLessThan(narrow.width, wide.width)
+        XCTAssertGreaterThan(narrow.height, wide.height)
+        XCTAssertTrue(text.text.contains("\n"))
+        let cross = CollageObject.cross.layer()
+        XCTAssertEqual(try JSONDecoder().decode(CollageLayer.self, from: JSONEncoder().encode(cross)).object, .cross)
+    }
+
+}
+
+
+final class ReviewRegressionTests: XCTestCase {
+    @MainActor func testInspectorMergeKeepsConcurrentPhotoImport() {
+        let studio = Studio()
+        var slot = CollageLayer(); slot.photoPlaceholder = true
+        studio.collage.layers = [slot]
+        let original = studio.collage
+        var draft = original; draft.layers[0].borderColor = .ink
+        studio.collage.layers[0].photo = Data([1, 2, 3])
+        studio.collage.layers.append(CollageObject.star.layer())
+        studio.commitLayer(original: original, draft: draft, id: slot.id)
+        XCTAssertEqual(studio.collage.layers.count, 2)
+        XCTAssertEqual(studio.collage.layers[0].photo, Data([1, 2, 3]))
+        XCTAssertEqual(studio.collage.layers[0].borderColor, .ink)
+        studio.undo()
+        XCTAssertEqual(studio.collage.layers[0].photo, Data([1, 2, 3]))
+        XCTAssertEqual(studio.collage.layers.count, 2)
+    }
+    @MainActor func testOneGestureRemainsOneUndoAfterPause() async throws {
+        let studio = Studio(); studio.collage.layers = [CollageLayer()]
+        studio.beginEdit(); studio.collage.layers[0].x = 0.6
+        try await Task.sleep(for: .milliseconds(650))
+        studio.collage.layers[0].x = 0.7; studio.endEdit(); studio.undo()
+        XCTAssertEqual(studio.collage.layers[0].x, 0.5)
+        studio.redo(); XCTAssertEqual(studio.collage.layers[0].x, 0.7)
+    }
+    @MainActor func testCanvasUndoPreservesLaterBackgroundChange() {
+        let studio = Studio()
+        studio.replaceCanvas { $0.changeCanvas(to: .square) }
+        studio.collage.primary = .ink
+        studio.undo(); XCTAssertEqual(studio.collage.primary, .ink)
+        studio.redo(); XCTAssertEqual(studio.collage.primary, .ink)
+    }
+    func testSavedWallpaperUsesSelectedDimensions() {
+        var collage = CollageTemplate.wallpapers[0].makeCollage(wallpaper: WallpaperSize(width: 1080, height: 1920))
+        collage.convertToFreeform()
+        let template = SavedTemplate(name: "Wallpaper", collage: collage).template
+        let result = template.makeCollage(wallpaper: WallpaperSize(width: 1290, height: 2796))
+        XCTAssertEqual(result.exportSize, CGSize(width: 1290, height: 2796))
+        XCTAssertEqual(result.layers.count, collage.layers.count)
+        XCTAssertEqual(result.layers[0].x, collage.layers[0].x)
+    }
+    @MainActor func testTextOnlyTemplateCanBeSaved() throws {
+        let previous = try? Data(contentsOf: SavedTemplate.fileURL)
+        defer { if let previous { try? previous.write(to: SavedTemplate.fileURL) } else { try? FileManager.default.removeItem(at: SavedTemplate.fileURL) } }
+        let studio = Studio(); let count = studio.customTemplates.count
+        studio.collage.layers = [CollageLayer(text: "A verse")]
+        studio.saveTemplate(name: "Words")
+        XCTAssertEqual(studio.customTemplates.count, count + 1)
+        XCTAssertEqual(studio.customTemplates.last?.layout.layers.first?.text, "A verse")
+    }
+    func testImportPreservesOriginalResolutionAndTransparency() throws {
+        let format = UIGraphicsImageRendererFormat(); format.scale = 1; format.opaque = false
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 2600, height: 20), format: format).image { _ in }
+        let data = try XCTUnwrap(image.pngData())
+        let imported = try ImagePipeline.validate(data)
+        XCTAssertEqual(imported, data)
+        let decoded = try XCTUnwrap(UIImage(data: imported)?.cgImage)
+        XCTAssertEqual(decoded.width, 2600)
+        XCTAssertTrue([CGImageAlphaInfo.premultipliedLast, .premultipliedFirst, .first, .last].contains(decoded.alphaInfo))
+        let preview = try XCTUnwrap(ImagePipeline.thumbnail(data, pixels: 200))
+        XCTAssertEqual(preview.size.width, 200)
+    }
+    func testCorruptLegacyDraftDoesNotHideHealthyProjects() throws {
+        let folder = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let legacy = folder.appending(path: "legacy.bad")
+        try Data("bad json".utf8).write(to: legacy)
+        let project = CollageProject(name: "Healthy", collage: Collage())
+        try JSONEncoder().encode(project).write(to: folder.appending(path: "healthy.json"))
+        let result = try CollageProject.listProjects(in: folder, legacyURL: legacy)
+        XCTAssertEqual(result.0.map(\.name), ["Healthy"])
+        XCTAssertFalse(result.1.isEmpty)
+        XCTAssertEqual(try Data(contentsOf: legacy), Data("bad json".utf8))
+    }
+    func testGroupTransformAndSpacing() {
+        let group = UUID()
+        var a = CollageObject.square.layer(); a.x = 0.2; a.groupID = group
+        var b = a; b.id = UUID(); b.x = 0.6
+        var c = a; c.id = UUID(); c.x = 0.95; c.groupID = nil
+        var collage = Collage(); collage.layers = [a, b, c]
+        var moved = a; moved.x = 0.3
+        collage.transformLayer(id: a.id, to: moved)
+        XCTAssertEqual(collage.layers[1].x, 0.7, accuracy: 0.0001)
+        XCTAssertEqual(collage.layers[2].x, 0.95)
+        collage.align(Set(collage.layers.map(\.id)), action: "Space horizontally")
+        XCTAssertEqual(collage.layers[1].x, 0.625, accuracy: 0.0001)
+    }
+    func testTextFitAndOverflow() {
+        var text = CollageLayer(text: String(repeating: "A long sentence. ", count: 20))
+        XCTAssertTrue(text.textOverflows(canvasRatio: 1))
+        text.fitText = true; text.textBoxHeight = 0.3
+        XCTAssertLessThan(text.fittedFontSize(canvasRatio: 1), text.fontSize)
+        XCTAssertLessThanOrEqual(text.measuredTextHeight(font: text.fittedFontSize(canvasRatio: 1)), 301)
+        XCTAssertFalse(text.textOverflows(canvasRatio: 1))
+    }
+    func testBackupAndDeletedProjectRoundTrip() throws {
+        var collage = Collage(); collage.layers = [CollageLayer(text: "Keep me")]
+        let project = CollageProject(name: "Recovery regression", collage: collage)
+        try project.save()
+        let backup = try project.exportBackup()
+        defer { try? FileManager.default.removeItem(at: backup); try? FileManager.default.removeItem(at: project.url); try? FileManager.default.removeItem(at: project.assetsDirectory) }
+        let decoded = try JSONDecoder().decode(CollageProject.self, from: Data(contentsOf: backup))
+        XCTAssertEqual(decoded.collage, collage)
+        try project.delete()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: project.url.path))
+        let deletedURL = CollageProject.deletedURL(project.id)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: deletedURL.path))
+        try CollageProject.restoreDeleted(deletedURL)
+        XCTAssertEqual(try CollageProject.load(from: project.url).collage, collage)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: deletedURL.path))
+    }
+
+    @MainActor func testNewTextCanBeCommittedBehindExistingLayers() {
+        let studio = Studio(); let photo = CollageLayer(photo: Data([1])); studio.collage.layers = [photo]
+        let original = studio.collage
+        let text = CollageLayer(text: "Behind")
+        var draft = original; draft.layers.insert(text, at: 0)
+        studio.commitLayer(original: original, draft: draft, id: text.id)
+        XCTAssertEqual(studio.collage.layers.map(\.id), [text.id, photo.id])
+    }
+    func testDamagedPhotoProjectCanStillBeDeletedAndRecovered() throws {
+        var collage = Collage(); collage.layers = [CollageLayer(photo: Data([9]))]
+        let project = CollageProject(name: "Missing image recovery", collage: collage)
+        try project.save()
+        let metadata = try CollageProject.load(from: project.url, photos: false)
+        let name = try XCTUnwrap(metadata.collage.layers[0].photoFile)
+        try FileManager.default.removeItem(at: project.assetsDirectory.appending(path: name))
+        defer { try? FileManager.default.removeItem(at: project.url); try? FileManager.default.removeItem(at: project.assetsDirectory); try? FileManager.default.removeItem(at: CollageProject.deletedURL(project.id)) }
+        XCTAssertNoThrow(try project.delete())
+        XCTAssertNoThrow(try CollageProject.restoreDeleted(CollageProject.deletedURL(project.id)))
+        XCTAssertEqual(try CollageProject.load(from: project.url, photos: false).collage.layers[0].photoFile, name)
+    }
+    func testImportBackupCreatesIndependentProject() throws {
+        let source = CollageProject(name: "Portable backup", collage: Collage())
+        try source.save()
+        let backup = try source.exportBackup()
+        let before = Set(try FileManager.default.contentsOfDirectory(at: CollageProject.directory, includingPropertiesForKeys: nil))
+        try CollageProject.importBackup(backup)
+        let after = Set(try FileManager.default.contentsOfDirectory(at: CollageProject.directory, includingPropertiesForKeys: nil))
+        let created = after.subtracting(before)
+        defer {
+            for url in created { try? FileManager.default.removeItem(at: url) }
+            try? FileManager.default.removeItem(at: backup); try? FileManager.default.removeItem(at: source.url); try? FileManager.default.removeItem(at: source.assetsDirectory)
+        }
+        let importedURL = try XCTUnwrap(created.first { $0.pathExtension == "json" })
+        let imported = try CollageProject.load(from: importedURL)
+        XCTAssertNotEqual(imported.id, source.id); XCTAssertEqual(imported.collage, source.collage)
+    }
+
+    @MainActor func testAsyncSavePersistsEditsWithoutRewritingUnchangedProject() async throws {
+        let project = CollageProject(name: "Async save", collage: Collage())
+        try project.save()
+        defer { try? FileManager.default.removeItem(at: project.url); try? FileManager.default.removeItem(at: project.assetsDirectory) }
+        let studio = Studio(project: project)
+        let unchanged = await studio.saveAsync()
+        XCTAssertTrue(unchanged)
+        XCTAssertEqual(try CollageProject.load(from: project.url).modified, project.modified)
+        studio.collage.layers.append(CollageLayer(text: "First"))
+        let saved = await studio.saveAsync(); XCTAssertTrue(saved)
+        studio.collage.layers[0].text = "Latest"
+        let latest = await studio.saveAsync(final: true); XCTAssertTrue(latest)
+        XCTAssertEqual(try CollageProject.load(from: project.url).collage.layers[0].text, "Latest")
+    }
 }

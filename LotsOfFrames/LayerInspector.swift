@@ -7,6 +7,7 @@ struct LayerInspector: View {
     @State private var tab = Tab.layout
     @State private var replacement: PhotosPickerItem?
     @State private var loadingPhoto = false
+    @AppStorage("inspectorPreviewExpanded") private var previewExpanded = true
     @State private var photoError: String?
     private enum Tab: String, CaseIterable { case border = "Frame", object = "Sticker", layout = "Layout", crop = "Crop", text = "Text", arrange = "Arrange" }
     let bringForward: () -> Void
@@ -14,19 +15,25 @@ struct LayerInspector: View {
     let delete: () -> Void
     var body: some View {
         GeometryReader { geometry in
-            if geometry.size.width > geometry.size.height {
+            if geometry.size.width > 700 && geometry.size.width > geometry.size.height {
                 HStack(spacing: 0) {
-                    preview.frame(width: geometry.size.width * 0.46)
+                    if previewExpanded { preview.frame(width: geometry.size.width * 0.40) }
                     settings
                 }
             } else {
                 VStack(spacing: 0) {
-                    preview.frame(height: max(140, geometry.size.height * 0.43))
+                    if previewExpanded { preview.frame(height: max(100, geometry.size.height * 0.30)) }
                     settings
                 }
             }
         }
-        .background(Color(.systemGroupedBackground))
+        .safeAreaInset(edge: .top, spacing: 0) {
+            Button { previewExpanded.toggle() } label: {
+                Label(previewExpanded ? "Hide previews" : "Show previews", systemImage: previewExpanded ? "chevron.up" : "chevron.down")
+                    .font(.caption).frame(maxWidth: .infinity).frame(height: 32)
+            }
+        }
+        .background(StudioDesign.workspace)
         .onAppear { tab = layer.object != nil ? .object : layer.isPhoto ? .border : .text }
         .onChange(of: replacement) { _, item in
             guard let item else { return }
@@ -35,7 +42,7 @@ struct LayerInspector: View {
             Task { @MainActor in
                 defer { loadingPhoto = false; replacement = nil }
                 do {
-                    guard let raw = try await item.loadTransferable(type: Data.self), let image = UIImage(data: raw), let data = image.importData() else {
+                    guard let raw = try await item.loadTransferable(type: Data.self), let data = try? await ImagePipeline.load(raw) else {
                         photoError = "This photo could not be loaded. Check that it is available in iCloud and try again."; return
                     }
                     guard layer.id == id else { return }
@@ -45,6 +52,7 @@ struct LayerInspector: View {
             }
         }
         .interactiveDismissDisabled(loadingPhoto)
+        .preference(key: PhotoLoadingPreference.self, value: loadingPhoto)
         .alert("Photo import", isPresented: Binding(get: { photoError != nil }, set: { if !$0 { photoError = nil } })) {
             Button("OK") { photoError = nil }
         } message: { Text(photoError ?? "") }
@@ -66,11 +74,11 @@ struct LayerInspector: View {
                             PhotoCropPreview(image: image, crop: Binding(get: { layer.crop ?? PhotoCrop() }, set: { layer.crop = $0 }),
                                 oval: layer.borderStyle == .beadedOval, previewWidth: max(1, paneWidth - 16), previewHeight: max(1, paneHeight - 16))
                         } else {
-                            LayerDetailPreview(layer: layer)
+                            LayerDetailPreview(layer: layer, canvasRatio: collage.canvasRatio)
                         }
                     }
                     .frame(width: paneWidth, height: paneHeight)
-                    .background(Color(.systemGray4), in: RoundedRectangle(cornerRadius: 12))
+                    .background(Color(.systemGray5), in: RoundedRectangle(cornerRadius: 16))
                     .clipped()
                     .accessibilityIdentifier("selectedLayerDetail")
                     Text(tab == .crop ? "Pinch & drag to crop" : "Detail · upright")
@@ -95,11 +103,7 @@ struct LayerInspector: View {
             }
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
-                    ForEach(Tab.allCases.filter { item in
-                        if layer.object != nil { return item == .object || item == .layout || item == .arrange }
-                        if item == .object { return false }
-                        return layer.isPhoto ? item != .text : item != .crop && item != .border
-                    }, id: \.self) { item in
+                    ForEach(layer.isPhoto ? [Tab.border, .crop, .layout, .arrange] : layer.isText ? [Tab.text, .layout, .arrange] : [Tab.object, .layout, .arrange], id: \.self) { item in
                         Button { tab = item } label: {
                             Text(item.rawValue).font(.subheadline.weight(.semibold))
                                 .padding(.horizontal, 17).padding(.vertical, 10)
@@ -124,7 +128,13 @@ struct LayerInspector: View {
                         if layer.object?.isShape == true {
                             Toggle("Outline only", isOn: Binding(get: { layer.objectOutline ?? false }, set: { layer.objectOutline = $0 }))
                         }
-                        adjustment("Height", value: Binding(get: { layer.objectStretch ?? 1 }, set: { layer.objectStretch = $0 }), range: 0.15...2, multiplier: 100, suffix: "%")
+                    }
+                    adjustment("Sticker size", value: Binding(get: { layer.width }, set: { width in
+                        var updated = layer; updated.resize(by: width / updated.width); layer = updated
+                    }), range: 0.12...1.5, multiplier: 100, suffix: "%")
+                    Text("Size changes the width and height together to keep the sticker’s proportions.").font(.caption).foregroundStyle(.secondary)
+                    if let object = layer.object, (layer.objectStretch ?? 1) != (object.layer().objectStretch ?? 1) {
+                        Button("Restore original proportions") { layer.objectStretch = object.layer().objectStretch }
                     }
                     adjustment("Opacity", value: Binding(get: { layer.objectOpacity ?? 1 }, set: { layer.objectOpacity = $0 }), range: 0.1...1, multiplier: 100, suffix: "%")
                     Button("Delete sticker", systemImage: "trash", role: .destructive, action: delete)
@@ -132,22 +142,61 @@ struct LayerInspector: View {
             }
             if tab == .text {
                 Section("Your words") {
+                    Picker("Text style", selection: Binding(get: { layer.textKind ?? .plain }, set: { layer.textKind = $0 })) {
+                        ForEach(TextKind.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    }.accessibilityIdentifier("textKind")
                     TextField("Text", text: $layer.text, axis: .vertical).lineLimit(2...6).accessibilityIdentifier("layerText")
-                    Picker("Font", selection: $layer.typeface) { ForEach(Typeface.allCases, id: \.self) { Text($0.rawValue).tag($0) } }
+                    if layer.textKind == .quote || layer.textKind == .verse {
+                        TextField(layer.textKind == .verse ? "Reference (e.g. Psalm 46:10)" : "Author or source", text: textReference.text, axis: .vertical)
+                            .lineLimit(1...3).accessibilityIdentifier("textReference")
+                    }
+                    Picker("Text alignment", selection: Binding(get: { layer.textAlignment ?? .center }, set: { layer.textAlignment = $0 })) {
+                        ForEach(LayerTextAlignment.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    }.pickerStyle(.segmented).accessibilityIdentifier("textAlignment")
+                    NavigationLink {
+                        FontLibrary(selection: $layer.typeface)
+                    } label: {
+                        HStack {
+                            Text("Font")
+                            Spacer()
+                            Text(layer.typeface.rawValue).font(layer.typeface.font(size: 18)).foregroundStyle(.secondary)
+                        }
+                    }.accessibilityIdentifier("fontPicker")
                     Toggle("Bold", isOn: $layer.bold)
                     if layer.captionPaper != nil {
                         ColorPicker("Text card color", selection: Binding(get: { layer.captionPaper?.color ?? .white }, set: { layer.captionPaper = Paint($0) }))
                     }
                     adjustment("Font size", value: $layer.fontSize, range: 16...200)
+                    Text("Resize the text box to wrap the words. Its height adjusts automatically; font size changes only here.").font(.caption).foregroundStyle(.secondary)
+                    adjustment("Line spacing", value: Binding(get: { layer.lineSpacing ?? 0 }, set: { layer.lineSpacing = $0 }), range: 0...80)
+                    Toggle("Fit text to box", isOn: Binding(get: { layer.fitText ?? false }, set: { layer.fitText = $0; if layer.textBoxHeight == nil { layer.textBoxHeight = 0.3 } }))
+                    if layer.fitText == true {
+                        adjustment("Box height", value: Binding(get: { layer.textBoxHeight ?? 0.3 }, set: { layer.textBoxHeight = $0 }), range: 0.08...1, multiplier: 100, suffix: "%")
+                    }
+                    if layer.textOverflows(canvasRatio: collage.canvasRatio) {
+                        Label("Text extends beyond the canvas. Move it, widen the box, or use Fit text to box.", systemImage: "exclamationmark.triangle")
+                            .font(.caption).foregroundStyle(.orange).accessibilityIdentifier("textOverflowWarning")
+                    }
                     ColorPicker("Text color", selection: paintBinding($layer.textColor))
+                    adjustment("Text box opacity", value: Binding(get: { layer.textOpacity ?? 1 }, set: { layer.textOpacity = $0 }), range: 0...1, multiplier: 100, suffix: "%")
                     Button("Delete text box", systemImage: "trash", role: .destructive, action: delete)
                         .accessibilityIdentifier("deleteTextBox")
+                }
+                if layer.textKind == .quote || layer.textKind == .verse {
+                    Section(layer.textKind == .verse ? "Reference" : "Author / reference") {
+                        adjustment("Reference size", value: textReference.scale, range: 0.2...1, multiplier: 100, suffix: "%")
+                        ColorPicker("Reference color", selection: Binding(get: { (layer.reference?.color ?? layer.textColor).color }, set: { textReference.wrappedValue.color = Paint($0) }))
+                        Toggle("Italic reference", isOn: textReference.italic)
+                        Toggle("Leading dash", isOn: textReference.leadingDash)
+                        adjustment("Gap above reference", value: textReference.spacing, range: 0...1.5, multiplier: 100, suffix: "%")
+                        Text("The reference scales with your text. Leave it blank to hide it.").font(.caption).foregroundStyle(.secondary)
+                    }
                 }
             }
             if tab == .layout {
             Section("Size & position") {
-                // Same behavior as the size slider under the canvas: text grows with its box.
-                adjustment(layer.object != nil ? "Sticker size" : layer.isPhoto ? "Photo size" : "Text size", value: Binding(get: { layer.width }, set: { width in
+                // Change the box width without changing the chosen font size.
+                adjustment(layer.object != nil ? "Sticker size" : layer.isPhoto ? "Photo size" : "Text box width", value: Binding(get: { layer.width }, set: { width in
                     var updated = layer; updated.resize(by: width / updated.width); layer = updated
                 }), range: 0.12...1.5, multiplier: 100, suffix: "%")
                 adjustment("Rotation", value: $layer.angle, range: -180...180, suffix: "°")
@@ -188,6 +237,9 @@ struct LayerInspector: View {
             }
             }.scrollDismissesKeyboard(.interactively)
         }
+    }
+    private var textReference: Binding<TextReference> {
+        Binding(get: { layer.reference ?? TextReference() }, set: { layer.reference = $0 })
     }
     private func framePreviews(_ title: String, styles: [PhotoBorderStyle]) -> some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -241,11 +293,14 @@ struct LayerInspector: View {
 /// Edits stay local until Done, including photo replacement and layer order.
 struct LayerEditingSession: View {
     @State private var draft: Collage
+    @State private var photoLoading = false
     let id: UUID
-    let commit: (Collage) -> Void
+    @State private var original: Collage
+    let commit: (Collage, Collage, UUID) -> Void
     let cancel: () -> Void
-    init(collage: Collage, id: UUID, commit: @escaping (Collage) -> Void, cancel: @escaping () -> Void) {
+    init(collage: Collage, id: UUID, commit: @escaping (Collage, Collage, UUID) -> Void, cancel: @escaping () -> Void) {
         _draft = State(initialValue: collage)
+        _original = State(initialValue: collage)
         self.id = id; self.commit = commit; self.cancel = cancel
     }
     var body: some View {
@@ -260,13 +315,14 @@ struct LayerEditingSession: View {
                 ContentUnavailableView("Layer removed", systemImage: "trash", description: Text("Tap Done to delete it, or Cancel to keep it and discard these edits."))
             }
         }
+        .onPreferenceChange(PhotoLoadingPreference.self) { photoLoading = $0 }
         .interactiveDismissDisabled()
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
                 Button("Cancel", action: cancel).accessibilityIdentifier("cancelLayerEdits")
             }
             ToolbarItem(placement: .confirmationAction) {
-                Button("Done") { commit(draft) }.bold()
+                Button("Done") { commit(original, draft, id) }.bold().disabled(photoLoading)
             }
         }
     }
@@ -280,6 +336,7 @@ struct LayerEditingSession: View {
 
 struct LayerDetailPreview: View {
     let layer: CollageLayer
+    var canvasRatio: Double = 1
     @State private var naturalSize = CGSize(width: 600, height: 600)
     private var upright: CollageLayer {
         var copy = layer
@@ -290,7 +347,7 @@ struct LayerDetailPreview: View {
         GeometryReader { geometry in
             let scale = min(max(1, geometry.size.width - 12) / max(1, naturalSize.width),
                             max(1, geometry.size.height - 12) / max(1, naturalSize.height))
-            LayerView(layer: .constant(upright), canvas: CGSize(width: 1000, height: 1000), selected: false, editing: false, select: {})
+            LayerView(layer: .constant(upright), canvas: CGSize(width: 1000, height: 1000 / canvasRatio), selected: false, editing: false, select: {})
                 .fixedSize()
                 .padding(32)
                 .onGeometryChange(for: CGSize.self) { $0.size } action: { naturalSize = $0 }
@@ -301,4 +358,33 @@ struct LayerDetailPreview: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Zoomed preview of selected layer")
     }
+}
+
+struct FontLibrary: View {
+    @Binding var selection: Typeface
+    @Environment(\.dismiss) private var dismiss
+    var body: some View {
+        List(Typeface.allCases, id: \.self) { typeface in
+            Button {
+                selection = typeface
+                dismiss()
+            } label: {
+                HStack {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(typeface.rawValue).font(.caption).foregroundStyle(.secondary)
+                        Text("Make something personal.").font(typeface.font(size: 22)).foregroundStyle(.primary)
+                    }.padding(.vertical, 6)
+                    Spacer()
+                    if selection == typeface { Image(systemName: "checkmark").foregroundStyle(Color.accentColor) }
+                }.contentShape(Rectangle())
+            }.buttonStyle(.plain)
+                .accessibilityLabel(typeface.rawValue)
+                .accessibilityAddTraits(selection == typeface ? [.isSelected] : [])
+        }.navigationTitle("Fonts").navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+struct PhotoLoadingPreference: PreferenceKey {
+    static var defaultValue = false
+    static func reduce(value: inout Bool, nextValue: () -> Bool) { value = value || nextValue() }
 }

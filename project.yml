@@ -12,7 +12,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.walt.Collager
         MARKETING_VERSION: 1.0
-        CURRENT_PROJECT_VERSION: 5
+        CURRENT_PROJECT_VERSION: 10
         INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
         INFOPLIST_KEY_CFBundleDisplayName: LotsOfFrames
@@ -28,12 +28,18 @@ targets:
     type: bundle.unit-test
     platform: iOS
     sources: [LotsOfFramesTests]
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
     dependencies:
       - target: LotsOfFrames
   LotsOfFramesUITests:
     type: bundle.ui-testing
     platform: iOS
     sources: [LotsOfFramesUITests]
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
     dependencies:
       - target: LotsOfFrames
 schemes:

@@ -10,8 +10,12 @@
 		0078C52A05E31422FA382E46 /* LotsOfFramesUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA346935B877AF72884E82DF /* LotsOfFramesUITests.swift */; };
 		03F3545F43748C5EC43C7F4A /* LotsOfFramesApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 275F076A523103C7D2118DEE /* LotsOfFramesApp.swift */; };
 		11AF8B6076CA24649270A9F9 /* CollageTemplate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 400D30E8659CE8CD5955297D /* CollageTemplate.swift */; };
+		174A9112858187A83E3CB32B /* StudioStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 609C6456F67990F47F6F8D13 /* StudioStore.swift */; };
+		1F2393C2E089A4C3FE12B148 /* BackgroundStudio.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C0C2214FFEBE87F6F5DA6A5 /* BackgroundStudio.swift */; };
+		2156DDFD8B4CD736BA24C7B5 /* ProjectStorage.swift in Sources */ = {isa = PBXBuildFile; fileRef = E5DAEB1FFE036ACB955A07A4 /* ProjectStorage.swift */; };
 		22924B41DAC6A47F30EB658B /* ScrapbookDecorations.swift in Sources */ = {isa = PBXBuildFile; fileRef = 193C37E135A8C66802E1BAD1 /* ScrapbookDecorations.swift */; };
 		3D535E3F4EC39D67E8D5DAB4 /* MoreTemplates.swift in Sources */ = {isa = PBXBuildFile; fileRef = E89C8C953F4874F3ACC36FDD /* MoreTemplates.swift */; };
+		3EEF7FF7283B7002DA4D756C /* WallpaperDesigns.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5DAFD9BF16BA682F2437AE07 /* WallpaperDesigns.swift */; };
 		3F1D1CED7E8E8FD5A9BC2AD5 /* Collage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B320B2451298AD480900970 /* Collage.swift */; };
 		41DFF8E060509189AB3C389F /* ProjectsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C935BFF255151C781EA651C0 /* ProjectsView.swift */; };
 		4D50B34131805F8674880FD0 /* DecorativeFrame.swift in Sources */ = {isa = PBXBuildFile; fileRef = 68C6B399950FFB0D18E98A17 /* DecorativeFrame.swift */; };
@@ -19,9 +23,11 @@
 		587FC22F49BD409AE07EA302 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 74B117FEB4F5920D7B760F94 /* Assets.xcassets */; };
 		5BB6A5529A366F724B66C378 /* PictureFrameMoulding.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E64EB6AB76D945E0469F799 /* PictureFrameMoulding.swift */; };
 		753F030DCBD515FF990E0A28 /* PhotoCropEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA7CAC79E6D3705C1489C7F7 /* PhotoCropEditor.swift */; };
+		76AAA1C59DAF2C47384E2195 /* StudioDesign.swift in Sources */ = {isa = PBXBuildFile; fileRef = 614FBAEAD4512669C6040062 /* StudioDesign.swift */; };
 		7E74478A2664C16D18561CE9 /* LayerInspector.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7344D41774199A1699C247E /* LayerInspector.swift */; };
 		AD1112AAB64777D7227A4C08 /* LotsOfFramesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 44592D5A27AE809756352063 /* LotsOfFramesTests.swift */; };
 		B3DCB525569A031B7E7D6AAA /* CanvasView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D7A81E692CB96CE13E22D8B /* CanvasView.swift */; };
+		EEB013FC683C15B8F960B3BA /* NewProjectFlow.swift in Sources */ = {isa = PBXBuildFile; fileRef = BDEAC7CE2655ABDDAB47D713 /* NewProjectFlow.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -49,15 +55,21 @@
 		44592D5A27AE809756352063 /* LotsOfFramesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LotsOfFramesTests.swift; sourceTree = "<group>"; };
 		4D7A81E692CB96CE13E22D8B /* CanvasView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CanvasView.swift; sourceTree = "<group>"; };
 		5BC9B60BA2F317D2FC470D4D /* LotsOfFrames.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = LotsOfFrames.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		5DAFD9BF16BA682F2437AE07 /* WallpaperDesigns.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WallpaperDesigns.swift; sourceTree = "<group>"; };
+		609C6456F67990F47F6F8D13 /* StudioStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StudioStore.swift; sourceTree = "<group>"; };
+		614FBAEAD4512669C6040062 /* StudioDesign.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StudioDesign.swift; sourceTree = "<group>"; };
 		68C6B399950FFB0D18E98A17 /* DecorativeFrame.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DecorativeFrame.swift; sourceTree = "<group>"; };
 		7490E8CA37684A845C2E5EE4 /* LotsOfFramesTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = LotsOfFramesTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		74B117FEB4F5920D7B760F94 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		7B320B2451298AD480900970 /* Collage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Collage.swift; sourceTree = "<group>"; };
+		7C0C2214FFEBE87F6F5DA6A5 /* BackgroundStudio.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackgroundStudio.swift; sourceTree = "<group>"; };
 		7E64EB6AB76D945E0469F799 /* PictureFrameMoulding.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PictureFrameMoulding.swift; sourceTree = "<group>"; };
 		B7344D41774199A1699C247E /* LayerInspector.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LayerInspector.swift; sourceTree = "<group>"; };
+		BDEAC7CE2655ABDDAB47D713 /* NewProjectFlow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NewProjectFlow.swift; sourceTree = "<group>"; };
 		C4FCF16E07543497FC0C7260 /* EditorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditorView.swift; sourceTree = "<group>"; };
 		C935BFF255151C781EA651C0 /* ProjectsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectsView.swift; sourceTree = "<group>"; };
 		CA7CAC79E6D3705C1489C7F7 /* PhotoCropEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhotoCropEditor.swift; sourceTree = "<group>"; };
+		E5DAEB1FFE036ACB955A07A4 /* ProjectStorage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectStorage.swift; sourceTree = "<group>"; };
 		E89C8C953F4874F3ACC36FDD /* MoreTemplates.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MoreTemplates.swift; sourceTree = "<group>"; };
 		FA346935B877AF72884E82DF /* LotsOfFramesUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LotsOfFramesUITests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -67,6 +79,7 @@
 			isa = PBXGroup;
 			children = (
 				74B117FEB4F5920D7B760F94 /* Assets.xcassets */,
+				7C0C2214FFEBE87F6F5DA6A5 /* BackgroundStudio.swift */,
 				4D7A81E692CB96CE13E22D8B /* CanvasView.swift */,
 				7B320B2451298AD480900970 /* Collage.swift */,
 				400D30E8659CE8CD5955297D /* CollageTemplate.swift */,
@@ -75,10 +88,15 @@
 				B7344D41774199A1699C247E /* LayerInspector.swift */,
 				275F076A523103C7D2118DEE /* LotsOfFramesApp.swift */,
 				E89C8C953F4874F3ACC36FDD /* MoreTemplates.swift */,
+				BDEAC7CE2655ABDDAB47D713 /* NewProjectFlow.swift */,
 				CA7CAC79E6D3705C1489C7F7 /* PhotoCropEditor.swift */,
 				7E64EB6AB76D945E0469F799 /* PictureFrameMoulding.swift */,
+				E5DAEB1FFE036ACB955A07A4 /* ProjectStorage.swift */,
 				C935BFF255151C781EA651C0 /* ProjectsView.swift */,
 				193C37E135A8C66802E1BAD1 /* ScrapbookDecorations.swift */,
+				614FBAEAD4512669C6040062 /* StudioDesign.swift */,
+				609C6456F67990F47F6F8D13 /* StudioStore.swift */,
+				5DAFD9BF16BA682F2437AE07 /* WallpaperDesigns.swift */,
 			);
 			path = LotsOfFrames;
 			sourceTree = "<group>";
@@ -230,6 +248,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				1F2393C2E089A4C3FE12B148 /* BackgroundStudio.swift in Sources */,
 				B3DCB525569A031B7E7D6AAA /* CanvasView.swift in Sources */,
 				3F1D1CED7E8E8FD5A9BC2AD5 /* Collage.swift in Sources */,
 				11AF8B6076CA24649270A9F9 /* CollageTemplate.swift in Sources */,
@@ -238,10 +257,15 @@
 				7E74478A2664C16D18561CE9 /* LayerInspector.swift in Sources */,
 				03F3545F43748C5EC43C7F4A /* LotsOfFramesApp.swift in Sources */,
 				3D535E3F4EC39D67E8D5DAB4 /* MoreTemplates.swift in Sources */,
+				EEB013FC683C15B8F960B3BA /* NewProjectFlow.swift in Sources */,
 				753F030DCBD515FF990E0A28 /* PhotoCropEditor.swift in Sources */,
 				5BB6A5529A366F724B66C378 /* PictureFrameMoulding.swift in Sources */,
+				2156DDFD8B4CD736BA24C7B5 /* ProjectStorage.swift in Sources */,
 				41DFF8E060509189AB3C389F /* ProjectsView.swift in Sources */,
 				22924B41DAC6A47F30EB658B /* ScrapbookDecorations.swift in Sources */,
+				76AAA1C59DAF2C47384E2195 /* StudioDesign.swift in Sources */,
+				174A9112858187A83E3CB32B /* StudioStore.swift in Sources */,
+				3EEF7FF7283B7002DA4D756C /* WallpaperDesigns.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -400,6 +424,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -416,6 +441,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -432,6 +458,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -450,7 +477,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 5;
+				CURRENT_PROJECT_VERSION = 10;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = LotsOfFrames;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
@@ -476,7 +503,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 5;
+				CURRENT_PROJECT_VERSION = 10;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = LotsOfFrames;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
@@ -500,6 +527,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",

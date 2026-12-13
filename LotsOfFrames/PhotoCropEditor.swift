@@ -62,26 +62,19 @@ struct WallpaperControls: View {
     @FocusState private var focusedDimension: Dimension?
     var body: some View {
         Button("Use this device’s screen", systemImage: "iphone") { focusedDimension = nil; size = .thisDevice }
-            .toolbar {
-                ToolbarItemGroup(placement: .keyboard) {
-                    if focusedDimension != nil {
-                        Spacer()
-                        Button("Done") { focusedDimension = nil }
-                            .accessibilityIdentifier("dismissDimensionKeyboard")
-                    }
-                }
-            }
         HStack {
             Text("Width (pixels)")
             TextField("Width", value: $size.width, format: .number.grouping(.never))
                 .keyboardType(.numberPad).multilineTextAlignment(.trailing).accessibilityIdentifier("wallpaperWidth")
                 .focused($focusedDimension, equals: .width)
+            if focusedDimension == .width { dismissKeyboardButton }
         }
         HStack {
             Text("Height (pixels)")
             TextField("Height", value: $size.height, format: .number.grouping(.never))
                 .keyboardType(.numberPad).multilineTextAlignment(.trailing).accessibilityIdentifier("wallpaperHeight")
                 .focused($focusedDimension, equals: .height)
+            if focusedDimension == .height { dismissKeyboardButton }
         }
         Button("Swap portrait / landscape", systemImage: "arrow.triangle.2.circlepath") {
             let previous = size.width; size.width = size.height; size.height = previous
@@ -91,6 +84,12 @@ struct WallpaperControls: View {
                 // Show the value that will actually be used once editing ends.
                 if focus == nil && size != size.clamped { size = size.clamped }
             }
+    }
+    private var dismissKeyboardButton: some View {
+        Button("Done") {
+            focusedDimension = nil
+            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        }.buttonStyle(.borderless).accessibilityIdentifier("dismissDimensionKeyboard")
     }
 }
 
@@ -145,9 +144,9 @@ struct HomeGuideEditor: View {
                 defer { busy = false; self.item = nil }
                 do {
                     guard let data = try await item.loadTransferable(type:Data.self),
-                          let image = UIImage(data:data), let preview = image.importData() else { throw CocoaError(.fileReadCorruptFile) }
+                          let size = ImagePipeline.dimensions(data), let preview = try? await ImagePipeline.load(data) else { throw CocoaError(.fileReadCorruptFile) }
                     applyGuide(HomeScreenGuide(screenshot:preview,
-                        size:WallpaperSize(width:Int(image.size.width*image.scale),height:Int(image.size.height*image.scale)).clamped))
+                        size:WallpaperSize(width:Int(size.width),height:Int(size.height)).clamped))
                 } catch { self.error = "Could not load this screenshot. Please try another image." }
             }
         }
@@ -159,7 +158,7 @@ struct WallpaperSetupHelp: View {
     var body: some View {
         List {
             Section("Before exporting") {
-                Text("Choose Device wallpaper when creating a project (or later in the editor’s Background panel), then tap Use this device’s screen. LotsOfFrames exports at those exact pixel dimensions.")
+                Text("Choose Device wallpaper when creating a project (or later in the editor’s Canvas menu), then tap Use this device’s screen. LotsOfFrames exports at those exact pixel dimensions.")
                 Text("For a Home Screen screenshot guide, use a screenshot from the same device and orientation. A different aspect ratio stretches the guide and will not align exactly.")
             }
             Section("When setting your wallpaper") {

@@ -1,6 +1,7 @@
 import SwiftUI
 import UIKit
 import CryptoKit
+import ImageIO
 
 struct Paint: Codable, Equatable {
     var red: Double
@@ -20,7 +21,7 @@ struct Paint: Codable, Equatable {
     static let white = Paint(1, 1, 1)
 }
 
-enum Backdrop: String, Codable, CaseIterable { case color, gradient, photo }
+enum Backdrop: String, Codable, CaseIterable { case color, gradient, photo, designs }
 enum CanvasFormat: String, Codable, CaseIterable {
     case square = "Square", portrait = "Portrait", story = "Story", landscape = "Landscape", wallpaper = "Device wallpaper"
     var ratio: CGFloat {
@@ -29,14 +30,73 @@ enum CanvasFormat: String, Codable, CaseIterable {
 }
 enum Typeface: String, Codable, CaseIterable {
     case classic = "Classic", modern = "Modern", rounded = "Rounded", mono = "Mono"
-    var design: Font.Design {
-        switch self { case .classic: .serif; case .modern: .default; case .rounded: .rounded; case .mono: .monospaced }
+    case georgia = "Georgia", palatino = "Palatino", baskerville = "Baskerville", didot = "Didot"
+    case avenir = "Avenir Next", futura = "Futura", gillSans = "Gill Sans", helvetica = "Helvetica Neue"
+    case typewriter = "American Typewriter", courier = "Courier New"
+    case script = "Snell Roundhand", chalkboard = "Chalkboard", marker = "Marker Felt"
+    var postScriptName: String? {
+        switch self {
+        case .georgia: "Georgia"
+        case .palatino: "Palatino-Roman"
+        case .baskerville: "Baskerville"
+        case .didot: "Didot"
+        case .avenir: "AvenirNext-Regular"
+        case .futura: "Futura-Medium"
+        case .gillSans: "GillSans"
+        case .helvetica: "HelveticaNeue"
+        case .typewriter: "AmericanTypewriter"
+        case .courier: "CourierNewPSMT"
+        case .script: "SnellRoundhand"
+        case .chalkboard: "ChalkboardSE-Regular"
+        case .marker: "MarkerFelt-Thin"
+        default: nil
+        }
     }
+    func font(size: CGFloat, bold: Bool = false) -> Font {
+        if let name = postScriptName {
+            let font = Font.custom(name, fixedSize: size)
+            return bold ? font.bold() : font
+        }
+        let design: Font.Design = self == .classic ? .serif : self == .rounded ? .rounded : self == .mono ? .monospaced : .default
+        return .system(size: size, weight: bold ? .bold : .regular, design: design)
+    }
+}
+
+enum LayerTextAlignment: String, Codable, CaseIterable {
+    case left = "Left", center = "Center", right = "Right"
+    var textAlignment: TextAlignment {
+        switch self { case .left: .leading; case .center: .center; case .right: .trailing }
+    }
+    var horizontal: HorizontalAlignment {
+        switch self { case .left: .leading; case .center: .center; case .right: .trailing }
+    }
+    var frameAlignment: Alignment {
+        switch self { case .left: .leading; case .center: .center; case .right: .trailing }
+    }
+}
+enum TextKind: String, Codable, CaseIterable {
+    case plain = "Plain text", quote = "Quote", verse = "Verse"
+}
+struct TextReference: Codable, Equatable {
+    var text = ""
+    var scale = 0.45
+    var color: Paint?
+    var italic = false
+    var leadingDash = false
+    var spacing = 0.3
 }
 struct CollageLayer: Identifiable, Codable, Equatable {
     var id = UUID()
     var photo: Data? = nil
     var text = "Your words here"
+    var textKind: TextKind?
+    var textAlignment: LayerTextAlignment?
+    var textOpacity: Double?
+    var lineSpacing: Double?
+    var textBoxHeight: Double?
+    var fitText: Bool?
+    var groupID: UUID?
+    var reference: TextReference?
     var x: Double = 0.5
     var y: Double = 0.5
     var width: Double = 0.48
@@ -63,11 +123,11 @@ struct CollageLayer: Identifiable, Codable, Equatable {
     var photoFile: String?
     var displayName: String { object?.rawValue ?? (isPhoto ? (photo == nil ? "Empty frame" : "Photo") : text) }
     var isPhoto: Bool { photo != nil || photoFile != nil || templateSlot == true || photoPlaceholder == true }
+    var isText: Bool { !isPhoto && object == nil }
     mutating func resize(by factor: Double) {
         guard factor.isFinite, factor > 0 else { return }
-        let previous = width
         width = min(1.5, max(0.12, width * factor))
-        if !isPhoto && object == nil { fontSize = min(200, max(16, fontSize * width / previous)) }
+        // Text boxes reflow at the chosen font size when their width changes.
     }
     mutating func constrain() {
         x = min(1, max(0, x)); y = min(1, max(0, y))
@@ -81,6 +141,8 @@ struct Collage: Codable, Equatable {
     var secondary = Paint.peach
     var backgroundPhoto: Data?
     var backgroundPhotoFile: String?
+    var backgroundCrop: PhotoCrop?
+    var wallpaperDesign: String?
     var layers: [CollageLayer] = []
     var wallpaper: WallpaperSize?
     var templateID: String?
@@ -147,189 +209,34 @@ struct Collage: Codable, Equatable {
     }
 }
 
-@MainActor
-final class Studio: ObservableObject {
-    /// A history snapshot. Ordinary edits restore only objects; canvas-wide changes
-    /// (templates, blank slate, canvas size) restore the whole collage.
-    struct HistoryEntry {
-        var collage: Collage
-        var restoresCanvas: Bool
-    }
-    @Published var collage = Collage() {
-        didSet {
-            guard historyReady, !restoring, (oldValue.layers != collage.layers || oldValue.templateID != collage.templateID) else { return }
-            record(oldValue, restoresCanvas: false)
-        }
-    }
-    @Published private(set) var undoHistory: [HistoryEntry] = []
-    @Published private(set) var redoHistory: [HistoryEntry] = []
-    private var historyReady = false
-    private var restoring = false
-    private var lastEdit = Date.distantPast
-    private func record(_ snapshot: Collage, restoresCanvas: Bool) {
-        let now = Date()
-        if now.timeIntervalSince(lastEdit) > 0.5 {
-            undoHistory.append(HistoryEntry(collage: snapshot, restoresCanvas: restoresCanvas))
-            if undoHistory.count > 30 { undoHistory.removeFirst() }
-        } else if restoresCanvas, let last = undoHistory.indices.last {
-            undoHistory[last].restoresCanvas = true
-        }
-        lastEdit = now
-        redoHistory.removeAll()
-    }
-    /// Applies a canvas-wide change as one undoable step that also restores background and size.
-    /// Starts a new undo step, so separate gestures never merge even when they follow quickly.
-    func beginEdit() { lastEdit = .distantPast }
-    func replaceCanvas(coalescing: Bool = false, _ update: (inout Collage) -> Void) {
-        let previous = collage
-        if !coalescing { lastEdit = .distantPast }
-        restoring = true; update(&collage); restoring = false
-        guard previous != collage else { return }
-        record(previous, restoresCanvas: true)
-        if !coalescing { lastEdit = .distantPast }
-        if !collage.layers.contains(where: { $0.id == selected }) { selected = nil }
-    }
-    func undo() {
-        guard let entry = undoHistory.popLast() else { return }
-        redoHistory.append(HistoryEntry(collage: collage, restoresCanvas: entry.restoresCanvas))
-        restore(entry)
-    }
-    func redo() {
-        guard let entry = redoHistory.popLast() else { return }
-        undoHistory.append(HistoryEntry(collage: collage, restoresCanvas: entry.restoresCanvas))
-        restore(entry)
-    }
-    private func restore(_ entry: HistoryEntry) {
-        restoring = true
-        if entry.restoresCanvas {
-            var restored = entry.collage
-            if let current = collage.homeScreenGuide, let previous = restored.homeScreenGuide,
-               current.screenshot == previous.screenshot, current.screenshotFile == previous.screenshotFile {
-                restored.homeScreenGuide?.visible = current.visible
-                restored.homeScreenGuide?.opacity = current.opacity
-            }
-            collage = restored
-        }
-        else {
-            // Keep canvas settings and editing guides at their current values.
-            var updated = collage
-            updated.layers = entry.collage.layers
-            updated.templateID = entry.collage.templateID
-            collage = updated
-        }
-        restoring = false
-        lastEdit = .distantPast
-        if !collage.layers.contains(where: { $0.id == selected }) { selected = nil }
-        scheduleSave()
-    }
-    @Published var customTemplates: [SavedTemplate] = []
-    @Published var selected: UUID?
-    @Published var message: String?
-    private var pendingSave: Task<Void, Never>?
-    private var project: CollageProject?
-    init(project: CollageProject? = nil) {
-        self.project = project
-        defer { historyReady = true }
-        if ProcessInfo.processInfo.arguments.contains("--uitesting") {
-            if ProcessInfo.processInfo.arguments.contains("--home-guide-fixture") {
-                let format = UIGraphicsImageRendererFormat(); format.scale = 1
-                let image = UIGraphicsImageRenderer(size:CGSize(width:600,height:1200),format:format).image { context in
-                    UIColor.systemIndigo.setFill(); context.fill(CGRect(x:0,y:0,width:600,height:1200))
-                    UIColor.white.setFill(); UIBezierPath(roundedRect:CGRect(x:60,y:160,width:250,height:240),cornerRadius:24).fill()
-                    UIColor.systemOrange.setFill(); UIBezierPath(roundedRect:CGRect(x:70,y:520,width:90,height:90),cornerRadius:18).fill()
-                }
-                let guide = HomeScreenGuide(screenshot:image.pngData() ?? Data(),size:WallpaperSize(width:600,height:1200))
-                collage.applyHomeGuide(guide)
-            }
-            if ProcessInfo.processInfo.arguments.contains("--photo-fixture") {
-                let image = UIGraphicsImageRenderer(size: CGSize(width: 600, height: 400)).image { context in
-                    UIColor.systemTeal.setFill(); context.fill(CGRect(x: 0, y: 0, width: 600, height: 400))
-                    UIColor.systemOrange.setFill(); context.fill(CGRect(x: 300, y: 0, width: 300, height: 400))
-                }
-                if let data = image.pngData() { selected = collage.addPhoto(data) }
-            }
-            return
-        }
-        do { customTemplates = try SavedTemplate.load() }
-        catch { message = "Your custom templates could not be opened. \(error.localizedDescription)" }
-        if let project {
-            collage = project.collage
-            collage.convertToFreeform()
-        }
-    }
-    func saveTemplate(name: String) {
-        let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !title.isEmpty, collage.layers.contains(where: \.isPhoto) else { return }
-        let template = SavedTemplate(name: title, collage: collage)
-        persistTemplates(customTemplates + [template])
-    }
-    func deleteTemplate(id: String) { persistTemplates(customTemplates.filter { $0.id != id }) }
-    private func persistTemplates(_ templates: [SavedTemplate]) {
-        do {
-            if !ProcessInfo.processInfo.arguments.contains("--uitesting") {
-                try SavedTemplate.store(templates)
-            }
-            customTemplates = templates
-        } catch { message = "Could not save custom templates. \(error.localizedDescription)" }
-    }
-    func scheduleSave() {
-        guard !ProcessInfo.processInfo.arguments.contains("--uitesting") else { return }
-        pendingSave?.cancel()
-        pendingSave = Task { [weak self] in
-            do { try await Task.sleep(for: .milliseconds(450)) } catch { return }
-            self?.save()
-        }
-    }
-    /// Saves the project. A final save (leaving the editor or the app) also refreshes the Projects thumbnail.
-    @discardableResult func save(final: Bool = false) -> Bool {
-        guard !ProcessInfo.processInfo.arguments.contains("--uitesting"), var project else { return true }
-        pendingSave?.cancel()
-        do {
-            if project.collage != collage {
-                project.collage = collage; project.modified = Date()
-                try project.save()
-                self.project = project
-                thumbnailStale = true
-            }
-            if final && thumbnailStale {
-                try project.saveThumbnail()
-                thumbnailStale = false
-            }
-        }
-        catch { message = "Could not save this project. \(error.localizedDescription)"; return false }
-        return true
-    }
-    private var thumbnailStale = false
-    func moveSelected(toFront: Bool) {
-        lastEdit = .distantPast
-        guard let index = collage.layers.firstIndex(where: { $0.id == selected }) else { return }
-        let item = collage.layers.remove(at: index)
-        collage.layers.insert(item, at: toFront ? collage.layers.count : 0)
-    }
-    func resetCanvas() {
-        replaceCanvas { collage in
-            var blank = Collage()
-            blank.format = collage.format
-            blank.wallpaper = collage.wallpaper
-            blank.backdrop = .color
-            blank.primary = .white
-            collage = blank
-        }
-        selected = nil
-    }
-    func deleteSelected() {
-        lastEdit = .distantPast
-        collage.layers.removeAll { $0.id == selected }; selected = nil
-    }
+extension UIImage {
+    func importData() -> Data? { pngData() }
 }
 
-extension UIImage {
-    func importData() -> Data? {
-        let factor = min(1, 2400 / max(size.width, size.height))
-        let format = UIGraphicsImageRendererFormat(); format.scale = 1
-        return UIGraphicsImageRenderer(size: CGSize(width: size.width * factor, height: size.height * factor), format: format)
-            .image { _ in draw(in: CGRect(origin: .zero, size: CGSize(width: size.width * factor, height: size.height * factor))) }
-            .jpegData(compressionQuality: 0.9)
+/// Preserve original bytes and transparency; only display copies are downsampled.
+enum ImagePipeline {
+    static func validate(_ data: Data) throws -> Data {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              CGImageSourceGetCount(source) > 0,
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = properties[kCGImagePropertyPixelWidth] as? Int,
+              let height = properties[kCGImagePropertyPixelHeight] as? Int, width > 0, height > 0 else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        return data
+    }
+    static func load(_ data: Data) async throws -> Data {
+        try await Task.detached(priority: .userInitiated) { try validate(data) }.value
+    }
+    static func thumbnail(_ data: Data, pixels: Int) -> UIImage? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
+              let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: max(1, pixels),
+                kCGImageSourceShouldCacheImmediately: true
+              ] as CFDictionary) else { return nil }
+        return UIImage(cgImage: cg)
     }
 }
 
@@ -416,7 +323,7 @@ struct SavedTemplate: Identifiable, Codable {
         layout.templateID = id
         for index in layout.layers.indices where layout.layers[index].isPhoto {
             let layer = layout.layers[index]
-            let imageSize = layer.photo.flatMap { UIImage(data: $0)?.size } ?? CGSize(width: 1, height: 1)
+            let imageSize = layer.photo.flatMap { ImagePipeline.dimensions($0) } ?? CGSize(width: 1, height: 1)
             var crop = PhotoCrop()
             crop.fixedRatio = layer.crop?.fixedRatio ?? (layer.crop ?? PhotoCrop()).shape.ratio(for: imageSize)
             layout.layers[index].crop = crop
@@ -464,14 +371,247 @@ enum PhotoFileName {
 /// Decoded images shared by every canvas, so photos are not re-decoded on each redraw.
 enum DecodedImages {
     private final class Entry { let data: Data; let image: UIImage; init(_ d: Data, _ i: UIImage) { data = d; image = i } }
-    private static let cache: NSCache<NSString, Entry> = { let c = NSCache<NSString, Entry>(); c.countLimit = 80; c.totalCostLimit = 320_000_000; return c }()
-    static func image(_ data: Data?, key: String) -> UIImage? {
+    private static let cache: NSCache<NSString, Entry> = { let c = NSCache<NSString, Entry>(); c.countLimit = 60; c.totalCostLimit = 100_000_000; return c }()
+    static func image(_ data: Data?, key: String, pixels: Int = 1200) -> UIImage? {
         guard let data, !data.isEmpty else { return nil }
-        let cacheKey = "\(key)-\(data.count)" as NSString
+        let cacheKey = "\(key)-\(data.count)-\(pixels)" as NSString
         if let entry = cache.object(forKey: cacheKey), entry.data == data { return entry.image }
-        guard let image = UIImage(data: data) else { return nil }
-        let prepared = image.preparingForDisplay() ?? image
-        cache.setObject(Entry(data, prepared), forKey: cacheKey, cost: Int(prepared.size.width * prepared.size.height * prepared.scale * prepared.scale * 4))
-        return prepared
+        guard let image = ImagePipeline.thumbnail(data, pixels: pixels) else { return nil }
+        cache.setObject(Entry(data, image), forKey: cacheKey, cost: Int(image.size.width * image.size.height * 4))
+        return image
+    }
+    static func cached(_ data: Data?, key: String, pixels: Int) -> UIImage? {
+        guard let data, let entry = cache.object(forKey: "\(key)-\(data.count)-\(pixels)" as NSString), entry.data == data else { return nil }
+        return entry.image
+    }
+    static func prepare(_ collage: Collage, pixels: Int = 1200) async {
+        await Task.detached(priority: .userInitiated) {
+            for layer in collage.layers where layer.photo != nil { _ = image(layer.photo, key: layer.id.uuidString, pixels: pixels) }
+            _ = image(collage.backgroundPhoto, key: "background", pixels: pixels)
+            _ = image(collage.homeScreenGuide?.screenshot, key: "guide", pixels: pixels)
+        }.value
+    }
+}
+
+private struct ExportRenderingKey: EnvironmentKey { static let defaultValue = false }
+extension EnvironmentValues {
+    var exportRendering: Bool { get { self[ExportRenderingKey.self] } set { self[ExportRenderingKey.self] = newValue } }
+}
+struct PhotoSurface<Content: View>: View {
+    let data: Data?
+    let key: String
+    var pixels = 1200
+    var asynchronous = false
+    @ViewBuilder let content: (UIImage) -> Content
+    @Environment(\.exportRendering) private var exporting
+    @State private var loaded: UIImage?
+    private struct Request: Hashable {
+        let data: Data?; let key: String; let pixels: Int
+        func hash(into hasher: inout Hasher) { hasher.combine(key); hasher.combine(data?.count); hasher.combine(pixels) }
+    }
+    var body: some View {
+        let image = (exporting || !asynchronous) ? DecodedImages.image(data, key: key, pixels: pixels) : DecodedImages.cached(data, key: key, pixels: pixels) ?? loaded
+        content(image ?? SlotPlaceholder.image)
+            .task(id: Request(data: data, key: key, pixels: pixels)) {
+                loaded = nil
+                guard let data else { return }
+                let image = await Task.detached(priority: .userInitiated) { DecodedImages.image(data, key: key, pixels: pixels) }.value
+                if !Task.isCancelled { loaded = image }
+            }
+    }
+}
+
+extension CollageLayer {
+    mutating func mergeChanges(from original: Self, to edited: Self) {
+        if original.photo != edited.photo { photo = edited.photo }
+        if original.text != edited.text { text = edited.text }
+        if original.textKind != edited.textKind { textKind = edited.textKind }
+        if original.textAlignment != edited.textAlignment { textAlignment = edited.textAlignment }
+        if original.textOpacity != edited.textOpacity { textOpacity = edited.textOpacity }
+        if original.lineSpacing != edited.lineSpacing { lineSpacing = edited.lineSpacing }
+        if original.textBoxHeight != edited.textBoxHeight { textBoxHeight = edited.textBoxHeight }
+        if original.fitText != edited.fitText { fitText = edited.fitText }
+        if original.groupID != edited.groupID { groupID = edited.groupID }
+        if original.reference != edited.reference { reference = edited.reference }
+        if original.x != edited.x { x = edited.x }
+        if original.y != edited.y { y = edited.y }
+        if original.width != edited.width { width = edited.width }
+        if original.angle != edited.angle { angle = edited.angle }
+        if original.border != edited.border { border = edited.border }
+        if original.borderColor != edited.borderColor { borderColor = edited.borderColor }
+        if original.borderStyle != edited.borderStyle { borderStyle = edited.borderStyle }
+        if original.corner != edited.corner { corner = edited.corner }
+        if original.fontSize != edited.fontSize { fontSize = edited.fontSize }
+        if original.textColor != edited.textColor { textColor = edited.textColor }
+        if original.typeface != edited.typeface { typeface = edited.typeface }
+        if original.bold != edited.bold { bold = edited.bold }
+        if original.crop != edited.crop { crop = edited.crop }
+        if original.photoAccent != edited.photoAccent { photoAccent = edited.photoAccent }
+        if original.accentColor != edited.accentColor { accentColor = edited.accentColor }
+        if original.captionPaper != edited.captionPaper { captionPaper = edited.captionPaper }
+        if original.object != edited.object { object = edited.object }
+        if original.objectOpacity != edited.objectOpacity { objectOpacity = edited.objectOpacity }
+        if original.objectStretch != edited.objectStretch { objectStretch = edited.objectStretch }
+        if original.objectOutline != edited.objectOutline { objectOutline = edited.objectOutline }
+    }
+}
+
+extension Typeface {
+    func uiFont(size: Double, bold: Bool = false, italic: Bool = false) -> UIFont {
+        var font = postScriptName.flatMap { UIFont(name: $0, size: size) } ?? UIFont.systemFont(ofSize: size)
+        if postScriptName == nil {
+            let design: UIFontDescriptor.SystemDesign = self == .classic ? .serif : self == .rounded ? .rounded : self == .mono ? .monospaced : .default
+            if let descriptor = font.fontDescriptor.withDesign(design) { font = UIFont(descriptor: descriptor, size: size) }
+        }
+        var traits = font.fontDescriptor.symbolicTraits
+        if bold { traits.insert(.traitBold) }; if italic { traits.insert(.traitItalic) }
+        if let descriptor = font.fontDescriptor.withSymbolicTraits(traits) { font = UIFont(descriptor: descriptor, size: size) }
+        return font
+    }
+}
+extension CollageLayer {
+    func measuredTextHeight(font: Double) -> Double {
+        let padding: Double = captionPaper == nil ? 0 : 32
+        let available = max(1, width * 1000 - padding)
+        let paragraph = NSMutableParagraphStyle(); paragraph.lineSpacing = lineSpacing ?? 0
+        func measure(_ text: String, size: Double, bold: Bool = false, italic: Bool = false) -> Double {
+            ceil(((text.isEmpty ? " " : text) as NSString).boundingRect(with: CGSize(width: available, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: typeface.uiFont(size: size, bold: bold, italic: italic), .paragraphStyle: paragraph], context: nil).height)
+        }
+        var height = measure(text, size: font, bold: bold)
+        if textKind != nil && textKind != .plain, let reference, !reference.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            height += font * reference.spacing + measure((reference.leadingDash ? "— " : "") + reference.text, size: font * reference.scale, italic: reference.italic)
+        }
+        return height + padding
+    }
+    func fittedFontSize(canvasRatio: Double) -> Double {
+        guard fitText == true else { return fontSize }
+        let height = (textBoxHeight ?? 0.3) * 1000 / canvasRatio
+        var low = 1.0, high = fontSize
+        for _ in 0..<14 { let mid = (low + high) / 2; if measuredTextHeight(font: mid) <= height { low = mid } else { high = mid } }
+        return low
+    }
+    func textHeight(canvasRatio: Double) -> Double {
+        fitText == true ? (textBoxHeight ?? 0.3) * 1000 / canvasRatio : measuredTextHeight(font: fontSize)
+    }
+    func textOverflows(canvasRatio: Double) -> Bool {
+        guard isText else { return false }
+        if fitText == true && measuredTextHeight(font: fittedFontSize(canvasRatio: canvasRatio)) > textHeight(canvasRatio: canvasRatio) + 1 { return true }
+        let half = textHeight(canvasRatio: canvasRatio) * canvasRatio / 2000
+        return y - half < 0 || y + half > 1 || x - width / 2 < 0 || x + width / 2 > 1
+    }
+    func normalizedSize(canvasRatio: Double) -> CGSize {
+        if isText { return CGSize(width: width, height: textHeight(canvasRatio: canvasRatio) * canvasRatio / 1000) }
+        if object != nil { return CGSize(width: width, height: width * (objectStretch ?? 1) * canvasRatio) }
+        let size = photo.flatMap { ImagePipeline.dimensions($0) } ?? CGSize(width: 1, height: 1)
+        let aspect = crop?.fixedRatio ?? (crop ?? PhotoCrop()).shape.ratio(for: size)
+        return CGSize(width: width, height: width / aspect * canvasRatio)
+    }
+}
+extension ImagePipeline {
+    static func dimensions(_ data: Data) -> CGSize? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let info = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let w = info[kCGImagePropertyPixelWidth] as? Double, let h = info[kCGImagePropertyPixelHeight] as? Double else { return nil }
+        let orientation = info[kCGImagePropertyOrientation] as? Int ?? 1
+        return orientation >= 5 ? CGSize(width: h, height: w) : CGSize(width: w, height: h)
+    }
+}
+extension Collage {
+    mutating func transformLayer(id: UUID, to value: CollageLayer, selection: Set<UUID> = []) {
+        guard let index = layers.firstIndex(where: { $0.id == id }) else { return }
+        let original = layers[index]
+        let targets = Set(layers.filter { $0.id == id || (original.groupID != nil && $0.groupID == original.groupID) || (selection.contains(id) && selection.contains($0.id)) }.map(\.id))
+        let factor = value.width / max(0.001, original.width)
+        let angle = (value.angle - original.angle) * .pi / 180
+        for i in layers.indices where targets.contains(layers[i].id) && i != index {
+            let dx = layers[i].x - original.x, dy = (layers[i].y - original.y) / canvasRatio
+            layers[i].x = value.x + factor * (dx * cos(angle) - dy * sin(angle))
+            layers[i].y = value.y + factor * (dx * sin(angle) + dy * cos(angle)) * canvasRatio
+            layers[i].width *= factor; layers[i].angle += value.angle - original.angle
+        }
+        layers[index] = value
+    }
+    mutating func align(_ ids: Set<UUID>, action: String) {
+        let indices = layers.indices.filter { ids.contains(layers[$0].id) }
+        guard indices.count > 1 else { return }
+        let horizontal = ["Left", "Center", "Right", "Space horizontally"].contains(action)
+        func center(_ i: Int) -> Double { horizontal ? layers[i].x : layers[i].y }
+        func extent(_ i: Int) -> Double { let s = layers[i].normalizedSize(canvasRatio: canvasRatio); return horizontal ? s.width : s.height }
+        let low = indices.map { center($0) - extent($0) / 2 }.min() ?? 0
+        let high = indices.map { center($0) + extent($0) / 2 }.max() ?? 1
+        if action.hasPrefix("Space") {
+            guard indices.count > 2 else { return }
+            let sorted = indices.sorted { center($0) < center($1) }
+            let gap = (high - low - sorted.reduce(0) { $0 + extent($1) }) / Double(sorted.count - 1)
+            var cursor = low
+            for i in sorted {
+                let size = extent(i), position = cursor + size / 2
+                if horizontal { layers[i].x = position } else { layers[i].y = position }
+                cursor += size + gap
+            }
+        } else {
+            for i in indices {
+                let position = ["Left", "Top"].contains(action) ? low + extent(i) / 2 : ["Right", "Bottom"].contains(action) ? high - extent(i) / 2 : (low + high) / 2
+                if horizontal { layers[i].x = position } else { layers[i].y = position }
+            }
+        }
+    }
+}
+
+extension CollageLayer {
+    func renderPixels(canvasWidth: Double) -> Int {
+        guard let photo, let size = ImagePipeline.dimensions(photo) else { return 1200 }
+        let geometry = (crop ?? PhotoCrop()).geometry(image: size, width: canvasWidth * width)
+        return min(6000, max(1, Int(ceil(max(geometry.image.width, geometry.image.height)))))
+    }
+}
+extension Collage {
+    var backgroundRenderPixels: Int {
+        guard let backgroundPhoto, let size = ImagePipeline.dimensions(backgroundPhoto) else { return 1200 }
+        var crop = backgroundCrop ?? PhotoCrop(); crop.fixedRatio = canvasRatio
+        let image = crop.geometry(image: size, width: exportSize.width).image
+        return min(6000, max(1, Int(ceil(max(image.width, image.height)))))
+    }
+}
+extension DecodedImages {
+    static func prepareExport(_ collage: Collage) async {
+        await Task.detached(priority: .userInitiated) {
+            for layer in collage.layers where layer.photo != nil {
+                _ = image(layer.photo, key: layer.id.uuidString, pixels: layer.renderPixels(canvasWidth: collage.exportSize.width))
+            }
+            _ = image(collage.backgroundPhoto, key: "background", pixels: collage.backgroundRenderPixels)
+        }.value
+    }
+}
+
+extension Collage {
+    func validateImportedLayout() throws {
+        guard canvasRatio.isFinite, canvasRatio > 0 else { throw CocoaError(.fileReadCorruptFile) }
+        for layer in layers {
+            let numbers = [layer.x, layer.y, layer.width, layer.angle, layer.fontSize, layer.border, layer.corner, layer.lineSpacing ?? 0, layer.textBoxHeight ?? 0.3, layer.objectStretch ?? 1]
+            guard numbers.allSatisfy({ $0.isFinite && abs($0) < 100_000 }),
+                  layer.width > 0, layer.fontSize > 0, layer.border >= 0, layer.corner >= 0,
+                  (layer.objectStretch ?? 1) > 0, (layer.textBoxHeight ?? 0.3) > 0,
+                  (layer.crop?.fixedRatio ?? 1) > 0 else { throw CocoaError(.fileReadCorruptFile) }
+        }
+    }
+}
+
+
+extension Collage {
+    /// Applying a layout never discards surplus photos or changes the user's canvas destination.
+    mutating func applyLayout(_ template: CollageTemplate, wallpaper size: WallpaperSize) {
+        let photoLayers = layers.filter { $0.photo != nil }
+        let originalFormat = format
+        let originalWallpaper = wallpaper
+        let guide = homeScreenGuide
+        var replacement = template.makeCollage(photos: photoLayers.compactMap(\.photo), wallpaper: size)
+        replacement.changeCanvas(to: originalFormat, wallpaper: originalWallpaper ?? size)
+        let filled = replacement.layers.filter { $0.photo != nil }.count
+        replacement.layers.append(contentsOf: photoLayers.dropFirst(filled).map { layer in
+            var copy = layer; copy.groupID = nil; return copy
+        })
+        replacement.homeScreenGuide = guide
+        self = replacement
     }
 }

@@ -11,10 +11,30 @@ final class LotsOfFramesUITests: XCTestCase {
     }
     /// Opens an item from the Canvas menu above the canvas.
     private func canvasMenu(_ app: XCUIApplication, _ item: String) {
-        app.buttons["Canvas settings"].tap()
+        if item == "Templates…" { app.buttons["Templates"].tap(); return }
+        if item == "Select objects…" { app.buttons["Arrange objects"].tap(); return }
+        let settings = app.buttons["Canvas settings"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 5))
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: settings)
+        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 5), .completed)
+        settings.tap()
+        XCTAssertTrue(app.navigationBars["Canvas size"].waitForExistence(timeout: 5))
+        if item == "Canvas size…" { return }
         let button = app.buttons[item]
+        for _ in 0..<3 where !button.isHittable { app.swipeUp() }
         XCTAssertTrue(button.waitForExistence(timeout: 3), item)
         button.tap()
+    }
+    private func addContent(_ app: XCUIApplication, _ kind: String) {
+        app.buttons["Add content"].firstMatch.tap()
+        XCTAssertTrue(app.buttons[kind].waitForExistence(timeout: 3))
+        app.buttons[kind].tap()
+        let title = kind == "Add text" ? "Edit layer" : "Add stickers"
+        XCTAssertTrue(app.navigationBars[title].waitForExistence(timeout: 4))
+    }
+    private func deleteSelection(_ app: XCUIApplication) {
+        app.buttons["Selection actions"].tap()
+        app.buttons["Delete"].tap()
     }
     /// Opens an item from the Export menu.
     private func exportMenu(_ app: XCUIApplication, _ item: String) {
@@ -38,7 +58,27 @@ final class LotsOfFramesUITests: XCTestCase {
         while undo.isEnabled { undo.tap() }
     }
     private func attach(_ app: XCUIApplication, _ name: String) {
-        let attachment = XCTAttachment(screenshot: app.screenshot()); attachment.name = name; attachment.lifetime = .keepAlways; add(attachment)
+        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot()); attachment.name = name; attachment.lifetime = .keepAlways; add(attachment)
+    }
+
+    func testStudioWalkthrough() {
+        let app = launch(["--uitesting", "--photo-fixture"])
+        attach(app, "Studio workspace")
+        app.buttons["Backgrounds"].tap()
+        app.buttons["Designs"].tap()
+        XCTAssertTrue(app.textFields["Search 97 wallpapers"].waitForExistence(timeout: 4))
+        attach(app, "Studio backgrounds")
+        app.textFields["Search 97 wallpapers"].tap()
+        app.textFields["Search 97 wallpapers"].typeText("Sage Leaves\n")
+        app.buttons["Sage Leaves"].tap()
+        app.buttons["Done"].tap()
+        app.buttons["Export collage"].tap()
+        XCTAssertTrue(app.buttons["Save to Photos"].waitForExistence(timeout: 4))
+        attach(app, "Studio export")
+        app.buttons["Done"].tap()
+        app.buttons["Add content"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Add stickers"].waitForExistence(timeout: 3))
+        attach(app, "Studio add content")
     }
 
     // MARK: Projects
@@ -46,7 +86,6 @@ final class LotsOfFramesUITests: XCTestCase {
     func testWallpaperKeyboardCanBeDismissed() {
         let app = launch([])
         app.buttons["New project"].tap()
-        app.buttons["Format, Portrait"].tap()
         app.buttons["Device wallpaper"].tap()
         for field in ["wallpaperWidth", "wallpaperHeight"] {
             app.textFields[field].tap()
@@ -60,6 +99,7 @@ final class LotsOfFramesUITests: XCTestCase {
         let names = ["Delete check " + UUID().uuidString.prefix(6), "Keep check " + UUID().uuidString.prefix(6)]
         for name in names {
             app.buttons["New project"].tap()
+        app.buttons["Continue"].tap()
             app.textFields["Untitled project"].tap()
             app.textFields["Untitled project"].typeText(name)
             app.buttons["Blank canvas"].tap()
@@ -87,12 +127,13 @@ final class LotsOfFramesUITests: XCTestCase {
         let app = launch([])
         XCTAssertTrue(app.buttons["New project"].waitForExistence(timeout: 5))
         app.buttons["New project"].tap()
+        app.buttons["Continue"].tap()
         let name = "Project UI check " + UUID().uuidString.prefix(4)
         app.textFields["Untitled project"].tap()
         app.textFields["Untitled project"].typeText(name)
         app.buttons["Blank canvas"].tap()
         XCTAssertTrue(app.buttons["Projects"].waitForExistence(timeout: 5))
-        app.buttons["Add text"].tap()
+        addContent(app, "Add text")
         XCTAssertTrue(app.buttons["Done"].waitForExistence(timeout: 3))
         app.buttons["Done"].tap()
         app.buttons["Projects"].tap()
@@ -114,9 +155,10 @@ final class LotsOfFramesUITests: XCTestCase {
             XCTAssertTrue(app.staticTexts[project].waitForNonExistence(timeout: 5))
         }
     }
-    func testTemplateKeepsItsOwnShapeInNewProject() {
+    func testTemplateUsesChosenCanvasInNewProject() {
         let app = launch([])
         app.buttons["New project"].tap()
+        app.buttons["Continue"].tap()
         let name = "Shape check " + UUID().uuidString.prefix(4)
         app.textFields["Untitled project"].tap()
         app.textFields["Untitled project"].typeText(name)
@@ -125,10 +167,11 @@ final class LotsOfFramesUITests: XCTestCase {
         let template = app.buttons["template-companions"]
         XCTAssertTrue(template.waitForExistence(timeout: 4))
         template.tap()
+        app.buttons["Use template"].tap()
         let frame = app.buttons["Empty photo frame"].firstMatch
         XCTAssertTrue(frame.waitForExistence(timeout: 5))
         canvasMenu(app, "Canvas size…")
-        XCTAssertTrue(app.buttons["Canvas, Landscape"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["Canvas, Portrait"].waitForExistence(timeout: 3))
         app.buttons["Done"].tap()
         app.buttons["Projects"].tap()
         app.buttons["Actions for \(name)"].tap()
@@ -164,14 +207,14 @@ final class LotsOfFramesUITests: XCTestCase {
         app.buttons["cancelLayerEdits"].tap()
         let before = photo.frame.width
         app.buttons["Full screen canvas"].tap()
-        XCTAssertFalse(app.buttons["Add photos"].exists)
+        XCTAssertFalse(app.buttons["Add content"].firstMatch.exists)
         XCTAssertGreaterThan(photo.frame.width, before)
         let start = photo.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 25, dy: 30)))
         XCTAssertNotEqual(photo.value as? String, original)
         attach(app, "Full screen canvas")
         app.buttons["Exit full screen"].tap()
-        XCTAssertTrue(app.buttons["Add photos"].exists)
+        XCTAssertTrue(app.buttons["Add content"].firstMatch.exists)
         openEditor(app, photo)
         attach(app, "Frame previews and Cancel")
         app.buttons["inspectorArrange"].tap()
@@ -179,7 +222,7 @@ final class LotsOfFramesUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Layer removed"].exists)
         app.buttons["cancelLayerEdits"].tap()
         XCTAssertTrue(photo.exists)
-        app.buttons["Add text"].tap()
+        addContent(app, "Add text")
         XCTAssertTrue(app.textFields["layerText"].waitForExistence(timeout: 3))
         app.buttons["cancelLayerEdits"].tap()
         XCTAssertFalse(app.buttons["Your words here"].exists)
@@ -223,7 +266,7 @@ final class LotsOfFramesUITests: XCTestCase {
         app.buttons["Selection actions"].tap()
         app.buttons["Duplicate"].tap()
         XCTAssertEqual(app.buttons.matching(identifier: "Photo layer").count, 2)
-        app.buttons["quickDelete"].tap()
+        deleteSelection(app)
         XCTAssertEqual(app.buttons.matching(identifier: "Photo layer").count, 1)
         app.buttons["Undo"].tap()
         XCTAssertEqual(app.buttons.matching(identifier: "Photo layer").count, 2)
@@ -246,21 +289,27 @@ final class LotsOfFramesUITests: XCTestCase {
         canvasMenu(app, "Templates…")
         app.buttons["collection-Clean grids"].tap()
         app.buttons["template-center-note"].tap()
+        app.buttons["Use template"].tap()
         XCTAssertTrue(app.buttons["our story"].waitForExistence(timeout: 3))
         app.buttons["our story"].tap()
-        XCTAssertTrue(app.buttons["quickDelete"].waitForExistence(timeout: 3))
-        app.buttons["quickDelete"].tap()
+        XCTAssertTrue(app.buttons["Selection actions"].waitForExistence(timeout: 3))
+        deleteSelection(app)
         XCTAssertFalse(app.buttons["our story"].exists)
-        app.buttons["Add text"].tap()
+        addContent(app, "Add text")
+        for _ in 0..<6 {
+            if app.buttons["deleteTextBox"].exists && app.buttons["deleteTextBox"].isHittable { break }
+            app.collectionViews.firstMatch.swipeUp()
+        }
         app.buttons["deleteTextBox"].tap()
         app.buttons["Done"].tap()
         XCTAssertTrue(app.buttons["Your words here"].waitForNonExistence(timeout: 3))
-        app.buttons["Add text"].tap()
+        addContent(app, "Add text")
         app.buttons["Done"].tap()
-        exportMenu(app, "Blank slate")
+        canvasMenu(app, "Blank slate")
         app.buttons["Cancel"].tap()
+        app.buttons["Done"].tap()
         XCTAssertTrue(app.buttons["Your words here"].exists)
-        exportMenu(app, "Blank slate")
+        canvasMenu(app, "Blank slate")
         app.buttons["Reset canvas"].tap()
         XCTAssertFalse(app.buttons["Your words here"].exists)
         XCTAssertFalse(app.buttons["Empty photo frame"].exists)
@@ -277,6 +326,7 @@ final class LotsOfFramesUITests: XCTestCase {
         XCTAssertTrue(app.buttons["template-heirloom"].waitForExistence(timeout: 4))
         attach(app, "Template gallery")
         app.buttons["template-heirloom"].tap()
+        app.buttons["Use template"].tap()
         let frame = app.buttons["Empty photo frame"].firstMatch
         XCTAssertTrue(frame.waitForExistence(timeout: 3))
         let original = frame.value as? String
@@ -295,7 +345,7 @@ final class LotsOfFramesUITests: XCTestCase {
     }
     func testInsertAndEditStickers() {
         let app = launch()
-        app.buttons["Add stickers"].tap()
+        addContent(app, "Add stickers")
         XCTAssertTrue(app.buttons["insert-Heart"].waitForExistence(timeout: 3))
         app.buttons["insert-Heart"].tap()
         let heart = app.buttons["Heart"]
@@ -311,16 +361,16 @@ final class LotsOfFramesUITests: XCTestCase {
         app.buttons["inspectorLayout"].tap()
         XCTAssertTrue(app.sliders["Sticker size"].exists)
         app.buttons["Done"].tap()
-        app.buttons["Add stickers"].tap()
+        addContent(app, "Add stickers")
         app.buttons["Emojis"].tap()
         app.buttons["Add 😊"].tap()
         XCTAssertTrue(app.buttons["Emoji"].waitForExistence(timeout: 3))
-        app.buttons["Add stickers"].tap()
+        addContent(app, "Add stickers")
         app.buttons["Decorations"].tap()
         app.buttons["insert-Tape strip"].tap()
         XCTAssertTrue(app.buttons["Tape strip"].waitForExistence(timeout: 3))
         attach(app, "Stickers on canvas")
-        app.buttons["quickDelete"].tap()
+        deleteSelection(app)
         XCTAssertFalse(app.buttons["Tape strip"].exists)
         XCTAssertTrue(heart.exists)
         XCTAssertTrue(app.buttons["Emoji"].exists)
@@ -370,6 +420,10 @@ final class LotsOfFramesUITests: XCTestCase {
 
     func testWallpaperCollection() {
         let app = launch()
+        canvasMenu(app, "Canvas size…")
+        app.buttons["Canvas, Portrait"].tap()
+        app.buttons["Device wallpaper"].tap()
+        app.buttons["Done"].tap()
         canvasMenu(app, "Templates…")
         app.buttons["collection-Clean grids"].swipeLeft()
         app.buttons["collection-iPhone wallpaper"].tap()
@@ -378,12 +432,13 @@ final class LotsOfFramesUITests: XCTestCase {
         XCTAssertTrue(app.buttons["template-wallpaper-focus"].waitForExistence(timeout: 3))
         attach(app, "iPhone wallpaper templates")
         app.buttons["template-wallpaper-focus"].tap()
+        app.buttons["Use template"].tap()
         canvasMenu(app, "Canvas size…")
         XCTAssertTrue(app.textFields["wallpaperWidth"].waitForExistence(timeout: 3))
     }
     func testCreateAndEditText() {
         let app = launch()
-        app.buttons["Add text"].tap()
+        addContent(app, "Add text")
         let field = app.textFields["layerText"]
         let textView = app.textViews["layerText"]
         let editor = field.waitForExistence(timeout: 2) ? field : textView
@@ -423,6 +478,22 @@ final class LotsOfFramesUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Canvas, Portrait"].waitForExistence(timeout: 3))
         XCTAssertFalse(app.textFields["wallpaperWidth"].exists)
     }
+    func testWallpaperCollectionsAndSelection() {
+        let app = launch()
+        app.buttons["Backgrounds"].tap()
+        app.buttons["Designs"].tap()
+        app.buttons["wallpaperCollection-Halloween"].tap()
+        let pumpkin = app.buttons["Pumpkin Patch"]
+        for _ in 0..<3 where !pumpkin.isHittable { app.swipeUp() }
+        XCTAssertTrue(pumpkin.isHittable)
+        pumpkin.tap()
+        attach(app, "Halloween wallpaper gallery")
+        app.buttons["Done"].tap()
+        app.buttons["Backgrounds"].tap()
+        XCTAssertTrue(app.buttons["wallpaperCollection-Halloween"].waitForExistence(timeout: 3))
+        attach(app, "Selected wallpaper preview")
+    }
+
     func testPaperTextureOnlyForSolidColors() {
         let app = launch()
         app.buttons["Backgrounds"].tap()
@@ -430,9 +501,9 @@ final class LotsOfFramesUITests: XCTestCase {
         XCTAssertFalse(app.buttons["Canvas, Portrait"].exists)
         XCTAssertFalse(app.textFields["wallpaperWidth"].exists)
         app.buttons["Gradient"].tap()
-        XCTAssertFalse(app.staticTexts["Paper"].exists)
+        XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Paper texture")).firstMatch.exists)
         app.buttons["Color"].tap()
-        XCTAssertTrue(app.staticTexts["Paper"].waitForExistence(timeout: 3) || app.staticTexts["PAPER"].exists)
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Paper texture")).firstMatch.waitForExistence(timeout: 3))
     }
 
     // MARK: Layer editor
@@ -479,7 +550,7 @@ final class LotsOfFramesUITests: XCTestCase {
         attach(app, "Walnut picture frame")
         XCTAssertTrue(app.otherElements["pinnedPreview"].exists)
         app.buttons["Done"].tap()
-        app.buttons["quickDelete"].tap()
+        deleteSelection(app)
         XCTAssertFalse(app.buttons["Selection actions"].exists)
     }
     func testNewTemplateCollectionsAndCaptionEditing() {
@@ -493,10 +564,115 @@ final class LotsOfFramesUITests: XCTestCase {
         XCTAssertTrue(app.buttons["template-center-note"].waitForExistence(timeout: 3))
         attach(app, "Clean grid collection")
         app.buttons["template-center-note"].tap()
+        app.buttons["Use template"].tap()
         openEditor(app, app.buttons["our story"])
         XCTAssertTrue(app.textFields["layerText"].waitForExistence(timeout: 3))
         app.textFields["layerText"].tap(); app.textFields["layerText"].typeText(" together")
         app.buttons["Done"].tap()
         XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "together")).firstMatch.waitForExistence(timeout: 3))
+    }
+    func testQuoteAndVerseReferenceEditing() {
+        let app = launch()
+        addContent(app, "Add text")
+        app.buttons["textKind"].tap()
+        app.buttons["Quote"].tap()
+        let reference = app.textFields["textReference"]
+        XCTAssertTrue(reference.waitForExistence(timeout: 3))
+        reference.tap(); reference.typeText("My author")
+        app.buttons["fontPicker"].tap()
+        XCTAssertTrue(app.navigationBars["Fonts"].waitForExistence(timeout: 3))
+        attach(app, "Font examples")
+        app.buttons["Georgia"].tap()
+        app.buttons["Done"].tap()
+        let layer = app.buttons["Your words here"]
+        openEditor(app, layer)
+        XCTAssertEqual(app.textFields["textReference"].value as? String, "My author")
+        app.buttons["textKind"].tap()
+        app.buttons["Verse"].tap()
+        XCTAssertEqual(app.textFields["textReference"].value as? String, "My author")
+        attach(app, "Verse and reference editor")
+        app.buttons["cancelLayerEdits"].tap()
+        openEditor(app, layer)
+        XCTAssertTrue(app.buttons["textKind"].label.contains("Quote"))
+        app.buttons["cancelLayerEdits"].tap()
+    }
+
+
+    func testObjectSelectionGroupingAndInspectorPreview() {
+        let app = launch()
+        for name in ["Circle", "Star"] {
+            addContent(app, "Add stickers")
+            app.buttons["insert-" + name].tap()
+        }
+        canvasMenu(app, "Select objects…")
+        app.buttons["Select all"].tap()
+        XCTAssertTrue(app.buttons["Group selected"].isEnabled)
+        app.buttons["Group selected"].tap()
+        attach(app, "Object selection and grouping")
+        app.buttons["Done"].tap()
+        XCTAssertTrue(app.buttons["Star"].waitForExistence(timeout: 3))
+        addContent(app, "Add text")
+        XCTAssertTrue(app.buttons["Hide previews"].waitForExistence(timeout: 3))
+        app.buttons["Hide previews"].tap()
+        XCTAssertFalse(element(app, label: "Zoomed preview of selected layer").exists)
+        app.buttons["Show previews"].tap()
+        XCTAssertTrue(element(app, label: "Zoomed preview of selected layer").exists)
+        app.buttons["Cancel"].tap()
+    }
+    func testTemplateSearchAndFavorite() {
+        let app = launch()
+        app.buttons["Templates"].tap()
+        let search = app.textFields["templateSearch"]
+        XCTAssertTrue(search.waitForExistence(timeout: 3)); search.tap(); search.typeText("Quiet Focus")
+        app.swipeDown()
+        XCTAssertTrue(app.buttons["template-wallpaper-focus"].waitForExistence(timeout: 3))
+        XCTAssertFalse(app.buttons["template-wallpaper-pair"].exists)
+        app.buttons["Favorite Quiet Focus"].tap()
+        app.buttons["Show favorites"].tap()
+        XCTAssertTrue(app.buttons["template-wallpaper-focus"].exists)
+        attach(app, "Template search and favorites")
+        app.buttons["Favorite Quiet Focus"].tap()
+    }
+    func testRecentlyDeletedRestoresProject() {
+        let app = launch([])
+        let name = "Restore " + UUID().uuidString.prefix(6)
+        app.buttons["New project"].tap()
+        app.buttons["Continue"].tap()
+        app.textFields["Untitled project"].tap(); app.textFields["Untitled project"].typeText(name)
+        app.buttons["Blank canvas"].tap()
+        XCTAssertTrue(app.buttons["Projects"].waitForExistence(timeout: 5)); app.buttons["Projects"].tap()
+        XCTAssertTrue(app.buttons["Actions for " + name].waitForExistence(timeout: 5))
+        app.buttons["Actions for " + name].tap(); app.buttons["Delete project"].tap(); app.alerts.buttons["Delete"].tap()
+        XCTAssertTrue(app.staticTexts[name].waitForNonExistence(timeout: 5))
+        app.buttons["Project library options"].tap()
+        app.buttons["Recently Deleted"].tap()
+        let row = app.cells.containing(.staticText, identifier: name).firstMatch
+        for _ in 0..<12 {
+            if row.exists && row.isHittable { break }
+            app.collectionViews.firstMatch.swipeUp()
+        }
+        XCTAssertTrue(row.exists); row.buttons["Restore"].tap()
+        app.buttons["Done"].tap()
+        XCTAssertTrue(app.staticTexts[name].waitForExistence(timeout: 5))
+    }
+
+    func testLandscapeInspectorAndFullScreen() {
+        XCUIDevice.shared.orientation = .portrait
+        let app = launch(["--uitesting", "--photo-fixture"])
+        XCTAssertTrue(app.buttons["Photo layer"].waitForExistence(timeout: 5))
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let photo = app.buttons["Photo layer"]
+        XCTAssertTrue(photo.waitForExistence(timeout: 5))
+        openEditor(app, photo)
+        XCTAssertTrue(element(app, label: "Zoomed preview of selected layer").exists)
+        attach(app, "Landscape layer inspector")
+        app.buttons["Done"].tap()
+        app.buttons["Full screen canvas"].tap()
+        let canvasMenu = app.buttons["Canvas settings"]
+        XCTAssertTrue(canvasMenu.exists)
+        XCTAssertLessThanOrEqual(canvasMenu.frame.maxX, app.frame.maxX)
+        XCTAssertGreaterThanOrEqual(app.buttons["Exit full screen"].frame.minX, app.frame.minX)
+        attach(app, "Landscape fullscreen margins")
     }
 }
