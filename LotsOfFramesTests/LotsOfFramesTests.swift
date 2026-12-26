@@ -1035,6 +1035,47 @@ final class ReviewRegressionTests: XCTestCase {
 
 #if targetEnvironment(macCatalyst)
 final class DesktopTests: XCTestCase {
+    @MainActor func testDesktopLibraryAndSetup() async throws {
+        try await capture(ProjectsView(), name: "DesktopLibrary")
+        let journal = CollageTemplate.booksRead.makeCollage()
+        let editor = Studio()
+        editor.collage = journal
+        editor.selected = journal.layers.last?.id
+        try await capture(EditorView(studio: editor, title: "Reading journal").frame(width: 1040, height: 680), name: "DesktopCompact")
+        editor.selected = journal.layers.first?.id
+        try await capture(EditorView(studio: editor, title: "Reading journal"), name: "DesktopFrame")
+        try await capture(NavigationStack {
+            LayerEditingSession(collage: journal, id: journal.layers.last!.id, addingText: false,
+                                commit: { _, _, _ in }, cancel: {}).navigationTitle("Edit layer")
+                .navigationBarTitleDisplayMode(.inline)
+        }.frame(width: 980, height: 680), name: "DesktopDetails")
+        try await capture(DesktopSetup(name: .constant(""), format: .constant(.portrait),
+                                       wallpaper: .constant(.thisDevice), blank: {}, template: {})
+            .frame(width: 740, height: 500), name: "DesktopSetup")
+        try await capture(TemplateGallery(apply: { _, _, _ in }).frame(width: 960, height: 660),
+                          name: "DesktopTemplates")
+        try await capture(BackgroundSession(draft: CollageTemplate.booksRead.makeCollage(), cancel: {}, apply: { _ in })
+            .frame(width: 960, height: 640), name: "DesktopBackground")
+    }
+
+    @MainActor private func capture<Content: View>(_ content: Content, name: String) async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        defer { window.isHidden = true }
+        let host = UIHostingController(rootView: content.tint(StudioDesign.accent).preferredColorScheme(.light))
+        window.rootViewController = host
+        window.isHidden = false
+        try await Task.sleep(for: .milliseconds(750))
+        let view = try XCTUnwrap(host.view)
+        let image = UIGraphicsImageRenderer(bounds: view.bounds).image { _ in
+            view.drawHierarchy(in: view.bounds, afterScreenUpdates: true)
+        }
+        let shot = XCTAttachment(image: image)
+        shot.name = name
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
     @MainActor func testDesktopEditor() async throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)

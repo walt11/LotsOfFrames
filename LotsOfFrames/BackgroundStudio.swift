@@ -9,11 +9,25 @@ struct BackgroundSession: View {
     @State private var loading = false
     @State private var failed = false
     var body: some View {
-        VStack(spacing: 0) {
+        #if targetEnvironment(macCatalyst)
+        let layout = AnyLayout(HStackLayout(spacing: 0))
+        #else
+        let layout = AnyLayout(VStackLayout(spacing: 0))
+        #endif
+        return layout {
             CanvasView(collage: .constant(draft), selected: .constant(nil), editing: false)
                 .aspectRatio(draft.canvasRatio, contentMode: .fit)
+                #if targetEnvironment(macCatalyst)
+                .shadow(color: .black.opacity(0.12), radius: 10, y: 3)
+                .padding(26).frame(width: 350, height: nil).frame(maxHeight: .infinity)
+                .background(Desk.paper)
+                #else
                 .frame(maxHeight: 118).padding(.vertical, 6)
+                #endif
                 .accessibilityElement(children: .ignore).accessibilityLabel("Background preview")
+            #if targetEnvironment(macCatalyst)
+            Divider()
+            #endif
             BackgroundStudio(collage: $draft, backgroundItem: $item, importing: loading)
         }
         .background(StudioDesign.workspace)
@@ -82,6 +96,20 @@ struct BackgroundStudio: View {
     private var designBrowser: some View {
         VStack(alignment: .leading, spacing: 18) {
             JournalBorderPicker(collage: $collage)
+            #if targetEnvironment(macCatalyst)
+            HStack {
+                DeskSearch(prompt: "Search \(WallpaperDesign.all.count) wallpapers", text: $search)
+                Menu {
+                    ForEach(WallpaperDesign.collections, id: \.self) { item in
+                        Button { collection = item; search = "" } label: {
+                            if item == collection { Label(item, systemImage: "checkmark") } else { Text(item) }
+                        }
+                    }
+                } label: {
+                    Label(collection, systemImage: "line.3.horizontal.decrease.circle").font(Desk.label)
+                }
+            }
+            #else
             StudioSearch(prompt: "Search \(WallpaperDesign.all.count) wallpapers", text: $search)
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
@@ -94,6 +122,7 @@ struct BackgroundStudio: View {
                     }
                 }
             }
+            #endif
             DisclosureGroup {
                 HStack(spacing: 16) {
                     WallpaperDesignView(design: WallpaperDesign.find(collage.wallpaperDesign), base: collage.primary.color, accent: collage.secondary.color)
@@ -163,7 +192,7 @@ struct BackgroundStudio: View {
             }.buttonStyle(StudioPrimaryButton()).disabled(importing)
             if let image = DecodedImages.image(collage.backgroundPhoto, key: "background") {
                 PhotoCropPreview(image: image, crop: crop, previewWidth: 300, previewHeight: 260).frame(maxWidth: .infinity)
-                Text("Pinch to zoom. Drag to position.").font(.subheadline).foregroundStyle(.secondary)
+                Text("Use Zoom to resize. Drag to position.").font(.subheadline).foregroundStyle(.secondary)
                 PhotoCropEditor(image: image, crop: crop).controls
             } else {
                 ContentUnavailableView("Your photo, edge to edge", systemImage: "photo", description: Text("Choose a photo to fill the background, then crop it to fit your canvas."))

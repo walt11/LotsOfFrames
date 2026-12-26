@@ -18,8 +18,8 @@ targets:
         MACOSX_DEPLOYMENT_TARGET: "14.0"
         DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER: NO
         "PRODUCT_BUNDLE_IDENTIFIER[sdk=macosx*]": com.walt.LotsOfFrames.mac
-        "MARKETING_VERSION[sdk=macosx*]": 1.0.0
-        "CURRENT_PROJECT_VERSION[sdk=macosx*]": 13
+        "MARKETING_VERSION[sdk=macosx*]": 1.1.0
+        "CURRENT_PROJECT_VERSION[sdk=macosx*]": 14
         "INFOPLIST_FILE[sdk=macosx*]": Mac/Info.plist
         "CODE_SIGN_ENTITLEMENTS[sdk=macosx*]": Mac/LotsOfFrames.entitlements
         "ENABLE_HARDENED_RUNTIME[sdk=macosx*]": YES

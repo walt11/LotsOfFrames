@@ -154,7 +154,18 @@ struct TemplateGallery: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
+                #if targetEnvironment(macCatalyst)
+                HStack {
+                    Text("Templates").font(.system(size: 24, weight: .bold))
+                    Spacer()
+                    DeskSearch(prompt: "Search templates", text: $search).frame(width: 248)
+                    Button { favoritesOnly.toggle() } label: {
+                        Label("Favorites", systemImage: favoritesOnly ? "star.fill" : "star")
+                    }.buttonStyle(DeskButton(selected: favoritesOnly, bordered: true))
+                }
+                #else
                 Text("Find your starting point").font(.title.bold())
+                #endif
                 Button {
                     let count = current.map { $0.photoCount > 0 ? $0.photoCount : 6 } ?? 6
                     let size = current?.wallpaper ?? wallpaperSize
@@ -172,14 +183,21 @@ struct TemplateGallery: View {
                         }
                         Spacer()
                         Image(systemName: "chevron.right")
-                    }.padding(12).background(Color.accentColor.opacity(0.09), in: RoundedRectangle(cornerRadius: 14))
+                    }
+                    #if targetEnvironment(macCatalyst)
+                    .foregroundStyle(Desk.ink).padding(12).background(Desk.selected, in: RoundedRectangle(cornerRadius: 9))
+                    #else
+                    .padding(12).background(Color.accentColor.opacity(0.09), in: RoundedRectangle(cornerRadius: 14))
+                    #endif
                 }.accessibilityIdentifier("buildGrid")
+                #if !targetEnvironment(macCatalyst)
                 HStack {
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                     TextField("Search templates", text: $search).accessibilityIdentifier("templateSearch")
                     Button { favoritesOnly.toggle() } label: { Image(systemName: favoritesOnly ? "star.fill" : "star") }
                         .accessibilityLabel(favoritesOnly ? "Show all templates" : "Show favorites")
                 }.padding(12).background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 10))
+                #endif
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         collectionButton("All", value: nil)
@@ -193,7 +211,7 @@ struct TemplateGallery: View {
                     }.padding().background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
                 }
                 if collection == .custom && customTemplates.isEmpty {
-                    ContentUnavailableView("Your layouts belong here", systemImage: "square.grid.2x2", description: Text("Arrange photos, text, or stickers on your canvas, then tap Save layout as template above."))
+                    ContentUnavailableView("Your layouts belong here", systemImage: "square.grid.2x2", description: Text("Arrange photos, text, or stickers on your canvas, then choose Save layout as template."))
                 }
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 145), spacing: 18)], spacing: 22) {
                     ForEach(filtered) { template in
@@ -207,6 +225,10 @@ struct TemplateGallery: View {
                         } label: {
                             VStack(alignment: .leading, spacing: 8) {
                                 CanvasView(collage: .constant(previewCollage(template)), selected: .constant(nil), editing: false)
+                                    #if targetEnvironment(macCatalyst)
+                                    .aspectRatio(previewCollage(template).canvasRatio, contentMode: .fit)
+                                    .padding(10)
+                                    #endif
                                     .frame(height: 175).frame(maxWidth: .infinity).background(Color(.secondarySystemBackground))
                                     .clipShape(RoundedRectangle(cornerRadius: 8))
                                 Text(template.name).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
@@ -250,11 +272,17 @@ struct TemplateGallery: View {
         return collage
     }
     private func collectionButton(_ title: String, value: TemplateCollection?) -> some View {
+        #if targetEnvironment(macCatalyst)
+        Button(title) { collection = value }
+            .buttonStyle(DeskButton(selected: collection == value))
+            .accessibilityIdentifier("collection-" + title)
+        #else
         Button { collection = value } label: {
             Text(title).font(.subheadline.weight(.medium)).padding(.horizontal, 15).padding(.vertical, 9)
                 .background(collection == value ? Color.accentColor : Color(.secondarySystemBackground), in: Capsule())
                 .foregroundStyle(collection == value ? .white : .primary)
         }.accessibilityIdentifier("collection-" + title)
+        #endif
     }
 
 }
@@ -298,50 +326,76 @@ private struct TemplatePreviewSheet: View {
         }
     }
 
+    private var layoutControls: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            if buildingGrid {
+                gridControls
+            } else {
+                Text(template.name).font(.title.bold())
+                Text("\(counted(template.slots.count, "photo frame")) · Every item is editable").foregroundStyle(.secondary)
+            }
+            if template.collection == .monthly {
+                Stepper("Year   \(String(year))", value: $year, in: 1...9999)
+                    .font(.headline)
+                    .onChange(of: year) { _, value in
+                        guard let title = result.layers.firstIndex(where: \.isText) else { return }
+                        result.layers[title].text = CollageTemplate.monthlyTitle(year: value, format: template.format)
+                    }
+            }
+            JournalBorderPicker(collage: $result)
+            if let current, current.hasDesign || (canCopy && current.backdrop == .gradient) {
+                Text(result.layoutSummary(replacing: current, frames: template.slots.count))
+                if canCopy {
+                    Button("Apply to a copy") { cancel(); apply(template, result, true) }.buttonStyle(StudioPrimaryButton())
+                }
+                Button("Replace layout") { cancel(); apply(template, result, false) }
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                Text(canCopy ? "A copy keeps your original project intact. You can undo a replacement." : "You can undo this change.").font(.footnote)
+            } else {
+                Text(template.collection == .monthly
+                     ? "Select a frame or add photos in January–December order."
+                     : "Choose a photo in each frame or add several photos at once.").foregroundStyle(.secondary)
+                Button(buildingGrid ? "Use grid" : "Use template") {
+                    cancel()
+                    apply(template, result, false)
+                }.buttonStyle(StudioPrimaryButton())
+            }
+        }.padding(24).frame(maxWidth: 650).frame(maxWidth: .infinity)
+    }
+
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
+            Group {
+                #if targetEnvironment(macCatalyst)
+                HStack(spacing: 0) {
                     CanvasView(collage: .constant(result), selected: .constant(nil), editing: false)
                         .aspectRatio(result.canvasRatio, contentMode: .fit)
-                        .frame(maxHeight: 300).frame(maxWidth: .infinity)
-                        .background(StudioDesign.workspace, in: RoundedRectangle(cornerRadius: 18))
-                    if buildingGrid {
-                        gridControls
-                    } else {
-                        Text(template.name).font(.title.bold())
-                        Text("\(counted(template.slots.count, "photo frame")) · Every item is editable").foregroundStyle(.secondary)
-                    }
-                    if template.collection == .monthly {
-                        Stepper("Year   \(String(year))", value: $year, in: 1...9999)
-                            .font(.headline)
-                            .onChange(of: year) { _, value in
-                                guard let title = result.layers.firstIndex(where: \.isText) else { return }
-                                result.layers[title].text = CollageTemplate.monthlyTitle(year: value, format: template.format)
-                            }
-                    }
-                    JournalBorderPicker(collage: $result)
-                    if let current, current.hasDesign || (canCopy && current.backdrop == .gradient) {
-                        Text(result.layoutSummary(replacing: current, frames: template.slots.count))
-                        if canCopy {
-                            Button("Apply to a copy") { cancel(); apply(template, result, true) }.buttonStyle(StudioPrimaryButton())
-                        }
-                        Button("Replace layout") { cancel(); apply(template, result, false) }
-                            .frame(maxWidth: .infinity, minHeight: 44)
-                        Text(canCopy ? "A copy keeps your original project intact. You can undo a replacement." : "You can undo this change.").font(.footnote)
-                    } else {
-                        Text(template.collection == .monthly
-                             ? "Tap a month’s frame or use Add to fill January through December in order."
-                             : "Choose a photo in each frame or use Add to fill several at once.").foregroundStyle(.secondary)
-                        Button(buildingGrid ? "Use grid" : "Use template") {
-                            cancel()
-                            apply(template, result, false)
-                        }.buttonStyle(StudioPrimaryButton())
-                    }
-                }.padding(24).frame(maxWidth: 650).frame(maxWidth: .infinity)
+                        .shadow(color: .black.opacity(0.12), radius: 10, y: 3)
+                        .padding(26).frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(Desk.paper)
+                    Divider()
+                    ScrollView { layoutControls }.frame(width: 395)
+                }
+                #else
+                ScrollView {
+                    VStack(spacing: 0) {
+                        CanvasView(collage: .constant(result), selected: .constant(nil), editing: false)
+                            .aspectRatio(result.canvasRatio, contentMode: .fit)
+                            .frame(maxHeight: 300).frame(maxWidth: .infinity)
+                            .background(StudioDesign.workspace, in: RoundedRectangle(cornerRadius: 18))
+                            .padding(.horizontal, 24).padding(.top, 24)
+                        layoutControls
+                    }.frame(maxWidth: 650).frame(maxWidth: .infinity)
+                }
+                #endif
             }.navigationTitle(buildingGrid ? "Build a grid" : "Preview layout").navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { cancel() } } }
-        }.presentationDetents([.large])
+        }
+        #if targetEnvironment(macCatalyst)
+        .desktopSheet(width: 875, height: 600)
+        #else
+        .presentationDetents([.large])
+        #endif
     }
 }
 

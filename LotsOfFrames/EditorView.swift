@@ -8,11 +8,21 @@ struct EditorView: View {
     @State private var projectTitle: String
     @State private var copying = false
     private let canCopy: Bool
-    init(project: CollageProject? = nil) {
+    private let closeProject: (() -> Void)?
+    init(project: CollageProject? = nil, closeProject: (() -> Void)? = nil) {
+        self.closeProject = closeProject
         _studio = StateObject(wrappedValue: Studio(project: project))
         _projectTitle = State(initialValue: project?.name ?? "My collage")
         canCopy = project != nil
     }
+    #if targetEnvironment(macCatalyst)
+    init(studio: Studio, title: String) {
+        _studio = StateObject(wrappedValue: studio)
+        _projectTitle = State(initialValue: title)
+        canCopy = false
+        closeProject = nil
+    }
+    #endif
     @Environment(\.scenePhase) private var scenePhase
     @State private var photoItems: [PhotosPickerItem] = []
     @State private var choosingFramePhoto = false
@@ -55,10 +65,10 @@ struct EditorView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                if !fullScreenCanvas { header }
                 #if targetEnvironment(macCatalyst)
                 desktopWorkspace
                 #else
+                if !fullScreenCanvas { header }
                 workspace
                 if fullScreenCanvas {
                     if studio.selected != nil { selectionControls.padding(.horizontal, 20).padding(.vertical, 8).background(.white) }
@@ -105,7 +115,12 @@ struct EditorView: View {
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar { if panel != .selection && panel != .background { ToolbarItem(placement: .confirmationAction) { Button("Done") { sheet = nil } } } }
                     }
-                }.presentationDetents([.large]).presentationDragIndicator(.visible)
+                }
+                #if targetEnvironment(macCatalyst)
+                .desktopSheet(width: sheet == .selection || sheet == .templates || sheet == .background ? 980 : 760, height: sheet == .export ? 550 : 710)
+                #else
+                .presentationDetents([.large]).presentationDragIndicator(.visible)
+                #endif
             }
             .photosPicker(isPresented: $choosingFramePhoto, selection: $framePhotoItem, matching: .images)
             .onChange(of: framePhotoItem) { _, item in
@@ -152,6 +167,11 @@ struct EditorView: View {
                 if let id, multipleSelection.contains(id) { return }; multipleSelection = []
             }
             .onDisappear { Task { await studio.saveAsync(final: true) } }
+            #if targetEnvironment(macCatalyst)
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.willTerminateNotification)) { _ in
+                studio.save(final: true)
+            }
+            #endif
             .onChange(of: scenePhase) { _, phase in
                 if phase == .background {
                     let token = UIApplication.shared.beginBackgroundTask(withName: "Save collage")
@@ -165,85 +185,49 @@ struct EditorView: View {
     }
     #if targetEnvironment(macCatalyst)
     @State private var choosingFiles = false
+    @State private var choosingReplacement = false
     @State private var saveImage = false
     @State private var toFinder = false
     @State private var fileImage: DesktopImage?
     @State private var dropTarget = false
 
+    @State private var zoom = 1.0
+    @State private var showLayers = true
+    @State private var showInspector = true
+    @State private var layerSearch = ""
+    @FocusState private var searchingLayers: Bool
+    @State private var isSaving = false
+    @State private var hoverLayer: UUID?
+    @State private var dragDestination: UUID?
+    @FocusState private var editingNumber: String?
+
     private var desktopWorkspace: some View {
-        HStack(spacing: 0) {
-            if !fullScreenCanvas {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 16) {
-                        Text("Add to canvas").font(.headline)
-                        Button { choosingFiles = true } label: { Label("Import files…", systemImage: "folder") }
-                            .keyboardShortcut("i")
-                        PhotosPicker(selection: $photoItems, maxSelectionCount: nil, selectionBehavior: .ordered, matching: .images) {
-                            Label(photoAction, systemImage: "photo.on.rectangle")
-                        }
-                        Button { pendingText = CollageLayer(text: "") } label: { Label("Text", systemImage: "textformat") }
-                            .keyboardShortcut("t", modifiers: [.command, .shift])
-                        Button { sheet = .objects } label: { Label("Stickers", systemImage: "sparkles") }
-                        Divider()
-                        Text("Design").font(.headline)
-                        Button { sheet = .templates } label: { Label("Templates", systemImage: "square.grid.2x2") }
-                            .keyboardShortcut("l", modifiers: [.command, .shift])
-                        Button { sheet = .background } label: { Label("Backgrounds", systemImage: "rectangle.fill") }
-                        Button { sheet = .canvas } label: { Label("Canvas size", systemImage: "aspectratio") }
-                        Divider()
-                        Text("Drop images from Finder onto the canvas to add them in order.")
-                            .font(.callout).foregroundStyle(.secondary)
-                        if importing || exporting { ProgressView(importing ? "Importing…" : "Exporting…") }
-                    }.buttonStyle(.plain).labelStyle(.titleAndIcon).padding(20)
-                }.frame(width: 208).background(.white)
-                Divider()
-            }
-            workspace
-                .overlay { if dropTarget { Rectangle().strokeBorder(StudioDesign.accent, lineWidth: 4) } }
-                .dropDestination(for: DesktopImage.self) { files, _ in
-                    guard !files.isEmpty, !importing else { return false }
-                    Task { await importFiles(files.map(\.data)) }
-                    return true
-                } isTargeted: { dropTarget = $0 }
-            if !fullScreenCanvas {
-                Divider()
-                VStack(alignment: .leading, spacing: 8) {
-                    if studio.selected != nil {
-                        selectionControls.padding(.horizontal, 12)
+        VStack(spacing: 0) {
+            desktopToolbar
+            Divider()
+            GeometryReader { geometry in
+                HStack(spacing: 0) {
+                    if !fullScreenCanvas && showLayers {
+                        layerBrowser.frame(width: min(285, max(218, geometry.size.width * 0.20)))
                         Divider()
                     }
-                    HStack {
-                        Text("Layers").font(.headline)
-                        Spacer()
-                        Button("Arrange…") { sheet = .layers }.disabled(studio.collage.layers.isEmpty)
-                    }.padding(.horizontal, 16).padding(.top, 12)
-                    if studio.collage.layers.isEmpty {
-                        ContentUnavailableView("No layers", systemImage: "square.3.layers.3d",
-                            description: Text("Import a photo or choose a template to begin."))
-                    } else {
-                        List {
-                            ForEach(studio.collage.layers.reversed()) { layer in
-                                HStack {
-                                    Button {
-                                        multipleSelection = []
-                                        studio.selected = layer.id
-                                    } label: {
-                                        HStack {
-                                            Image(systemName: layer.isPhoto ? "photo" : layer.isText ? "textformat" : "sparkles")
-                                            Text(layer.isText ? layer.text : layerName(layer)).lineLimit(1)
-                                            Spacer()
-                                        }.contentShape(Rectangle())
-                                    }
-                                    Button { studio.selected = layer.id; editingLayerID = layer.id; sheet = .selection } label: {
-                                        Image(systemName: "pencil")
-                                    }.help("Edit layer")
-                                }.buttonStyle(.plain)
-                                .listRowBackground(studio.selected == layer.id ? StudioDesign.accent.opacity(0.16) : Color.white)
-                            }
-                        }.listStyle(.plain)
+                    desktopCanvas
+                    if !fullScreenCanvas && showInspector {
+                        Divider()
+                        inspector.frame(width: min(318, max(276, geometry.size.width * 0.225)))
                     }
-                }.frame(width: 325).background(.white)
+                }
             }
+            Divider()
+            desktopStatus
+        }
+        .foregroundStyle(Desk.ink)
+        .background(.white)
+        .onChange(of: studio.collage.format) { _, _ in zoom = 1 }
+        .background {
+            Button("Delete selected") {
+                if multipleSelection.count > 1 { deleteMultiple() } else { studio.deleteSelected() }
+            }.keyboardShortcut(.delete, modifiers: []).disabled(studio.selected == nil || sheet != nil || searchingLayers || editingNumber != nil).opacity(0)
         }
         .fileImporter(isPresented: $choosingFiles, allowedContentTypes: [.image], allowsMultipleSelection: true) { result in
             Task {
@@ -253,15 +237,451 @@ struct EditorView: View {
                 } catch { studio.message = error.localizedDescription }
             }
         }
+        .fileImporter(isPresented: $choosingReplacement, allowedContentTypes: [.image]) { result in
+            guard let id = studio.selected else { return }
+            Task {
+                importing = true
+                defer { importing = false }
+                do {
+                    let url = try result.get()
+                    let read = url.startAccessingSecurityScopedResource()
+                    defer { if read { url.stopAccessingSecurityScopedResource() } }
+                    let data = try await Task.detached { try Data(contentsOf: url) }.value
+                    let image = try await ImagePipeline.load(data)
+                    if let i = studio.collage.layers.firstIndex(where: { $0.id == id }) {
+                        studio.performEdit { collage in
+                            let ratio = collage.layers[i].crop?.fixedRatio
+                            collage.layers[i].photo = image
+                            collage.layers[i].crop = PhotoCrop()
+                            collage.layers[i].crop?.fixedRatio = ratio
+                        }
+                    }
+                } catch { studio.message = error.localizedDescription }
+            }
+        }
         .fileExporter(isPresented: $saveImage, document: fileImage, contentType: exportJPEG ? .jpeg : .png,
                       defaultFilename: projectTitle) { result in
             if case .failure(let error) = result { studio.message = error.localizedDescription }
             fileImage = nil
         }
-        .background {
-            Button("Delete selected") {
-                if multipleSelection.count > 1 { deleteMultiple() } else { studio.deleteSelected() }
-            }.keyboardShortcut(.delete, modifiers: []).disabled(studio.selected == nil || sheet != nil).opacity(0)
+    }
+
+    private var desktopToolbar: some View {
+        HStack(spacing: 5) {
+            Button {
+                isSaving = true
+                Task {
+                    if await studio.saveAsync(final: true) {
+                        if let closeProject { closeProject() } else { dismiss() }
+                    }
+                    isSaving = false
+                }
+            } label: { Label("Projects", systemImage: "chevron.left") }
+                .disabled(importing || exporting || isSaving).help("Save and return to Projects")
+            toolbarDivider
+            Text(projectTitle).font(.system(size: 16, weight: .semibold)).lineLimit(1).truncationMode(.middle)
+                .frame(minWidth: 48, maxWidth: 215, alignment: .leading).help(projectTitle)
+            Spacer(minLength: 0)
+            ViewThatFits(in: .horizontal) {
+                insertTools.fixedSize()
+                insertTools.labelStyle(.iconOnly).fixedSize()
+            }
+            Spacer(minLength: 0)
+            Button { studio.undo() } label: { Image(systemName: "arrow.uturn.backward") }
+                .disabled(studio.undoHistory.isEmpty).keyboardShortcut("z").help("Undo  ⌘Z")
+            Button { studio.redo() } label: { Image(systemName: "arrow.uturn.forward") }
+                .disabled(studio.redoHistory.isEmpty).keyboardShortcut("z", modifiers: [.command, .shift]).help("Redo  ⇧⌘Z")
+            toolbarDivider
+            Button { sheet = .export } label: { Label("Export", systemImage: "square.and.arrow.up") }
+                .buttonStyle(DeskButton(strong: true)).keyboardShortcut("e").help("Export image  ⌘E")
+                .disabled(importing || exporting)
+        }.buttonStyle(DeskButton()).padding(.horizontal, 14).frame(height: 60)
+    }
+
+    private var toolbarDivider: some View { Divider().frame(height: 23).padding(.horizontal, 4) }
+
+    private var insertTools: some View {
+        HStack(spacing: 4) {
+            Button { choosingFiles = true } label: { Label("Import", systemImage: "folder.badge.plus") }
+                .keyboardShortcut("i").disabled(importing).help("Import from Finder  ⌘I")
+            PhotosPicker(selection: $photoItems, maxSelectionCount: nil, selectionBehavior: .ordered, matching: .images) {
+                Label("Photos", systemImage: "photo.on.rectangle")
+            }.disabled(importing).help("Choose photos from your library")
+            Button { pendingText = CollageLayer(text: "") } label: { Label("Text", systemImage: "textformat") }
+                .keyboardShortcut("t", modifiers: [.command, .shift]).help("Add text  ⇧⌘T")
+            Button { sheet = .objects } label: { Label("Stickers", systemImage: "sparkles") }.help("Add stickers")
+            toolbarDivider
+            Button { sheet = .templates } label: { Label("Templates", systemImage: "square.grid.2x2") }
+                .keyboardShortcut("l", modifiers: [.command, .shift]).help("Browse or save templates  ⇧⌘L")
+            Button { sheet = .background } label: { Label("Background", systemImage: "paintpalette") }.help("Change background")
+        }
+    }
+
+    private var desktopStatus: some View {
+        HStack(spacing: 5) {
+            Button { showLayers.toggle(); fullScreenCanvas = false } label: { Image(systemName: "sidebar.left") }
+                .buttonStyle(DeskButton(selected: showLayers && !fullScreenCanvas)).help("Toggle layers")
+            Text(Desk.pixels(studio.collage.exportSize)).font(Desk.small.monospacedDigit())
+            if studio.collage.emptySlots > 0 {
+                Text("·  \(counted(studio.collage.emptySlots, "empty frame"))").font(Desk.small)
+            }
+            Spacer()
+            if importing || exporting || isSaving {
+                ProgressView().controlSize(.small)
+                Text(importing ? "Importing…" : isSaving ? "Saving…" : "Exporting…").font(Desk.small)
+            }
+            wallpaperToggle
+            Button { showCanvasGrid.toggle() } label: { Label("Grid", systemImage: "grid") }
+                .buttonStyle(DeskButton(selected: showCanvasGrid)).help("Toggle alignment grid")
+                .keyboardShortcut("'", modifiers: .command)
+            toolbarDivider
+            Button { zoom = max(0.5, zoom - 0.25) } label: { Image(systemName: "minus.magnifyingglass") }
+                .keyboardShortcut("-").disabled(zoom <= 0.5).help("Zoom out")
+            Menu {
+                ForEach([0.5, 0.75, 1, 1.5, 2, 3, 4], id: \.self) { value in
+                    Button(value == 1 ? "Fit to window" : "\(Int(value * 100))% of fit") { zoom = value }
+                }
+            } label: { Text("\(Int(zoom * 100))%").font(Desk.label.monospacedDigit()).frame(width: 52) }
+            Button { zoom = min(4, zoom + 0.25) } label: { Image(systemName: "plus.magnifyingglass") }
+                .keyboardShortcut("=").disabled(zoom >= 4).help("Zoom in")
+            Button("Fit") { zoom = 1 }.keyboardShortcut("0").help("Fit to window  ⌘0")
+            Button { fullScreenCanvas.toggle() } label: {
+                Image(systemName: fullScreenCanvas ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+            }.help(fullScreenCanvas ? "Restore panels" : "Hide panels")
+            toolbarDivider
+            Button { showInspector.toggle(); fullScreenCanvas = false } label: { Image(systemName: "sidebar.right") }
+                .buttonStyle(DeskButton(selected: showInspector && !fullScreenCanvas)).help("Toggle inspector")
+        }.buttonStyle(DeskButton()).padding(.horizontal, 14).frame(height: 46).foregroundStyle(Desk.muted)
+    }
+
+    private var desktopCanvas: some View {
+        GeometryReader { geometry in
+            let ratio = studio.collage.canvasRatio
+            let width = max(1, min(geometry.size.width - 72, (geometry.size.height - 72) * ratio)) * zoom
+            ZStack {
+                Color(red: 0.903, green: 0.916, blue: 0.931)
+                Canvas { context, size in
+                    var dots = Path()
+                    for x in stride(from: 10.0, to: size.width, by: 20) {
+                        for y in stride(from: 10.0, to: size.height, by: 20) {
+                            dots.addEllipse(in: CGRect(x: x, y: y, width: 1.4, height: 1.4))
+                        }
+                    }
+                    context.fill(dots, with: .color(Desk.ink.opacity(0.16)))
+                }.allowsHitTesting(false)
+                ScrollView([.horizontal, .vertical]) {
+                    ZStack {
+                        Color.clear.contentShape(Rectangle()).onTapGesture { studio.selected = nil }
+                        CanvasView(collage: $studio.collage, selected: $studio.selected, showGrid: showCanvasGrid,
+                                   selection: multipleSelection, editLayer: { editingLayerID = studio.selected; sheet = .selection },
+                                   beginEdit: studio.beginEdit, endEdit: studio.endEdit,
+                                   choosePhoto: chooseFrame)
+                            .frame(width: width, height: width / ratio)
+                            .shadow(color: .black.opacity(0.15), radius: 14, y: 6)
+                        if studio.collage.layers.isEmpty && studio.collage.homeScreenGuide == nil &&
+                            studio.collage.backdrop != .designs && studio.collage.backdrop != .photo && width > 205 && width / ratio > 170 {
+                            VStack(spacing: 10) {
+                                Image(systemName: "photo.badge.plus").font(.system(size: 32)).foregroundStyle(StudioDesign.accent)
+                                Text("Drop photos here").font(.headline)
+                                Button("Choose files…") { choosingFiles = true }.buttonStyle(DeskButton(bordered: true))
+                            }.padding(18).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+                        }
+                    }.frame(width: max(width + 72, geometry.size.width), height: max(width / ratio + 72, geometry.size.height))
+                }.defaultScrollAnchor(.center).scrollDisabled(zoom <= 1)
+            }
+        }.clipped()
+        .overlay { if dropTarget { Rectangle().strokeBorder(StudioDesign.accent, lineWidth: 4) } }
+        .dropDestination(for: DesktopImage.self) { files, _ in
+            guard !files.isEmpty, !importing else { return false }
+            Task { await importFiles(files.map(\.data)) }
+            return true
+        } isTargeted: { dropTarget = $0 }
+    }
+
+    private func chooseFrame(_ id: UUID) {
+        guard !importing else { return }
+        framePhotoTarget = id
+        studio.selected = id
+        choosingFramePhoto = true
+    }
+
+    private var selectedLayer: CollageLayer? { studio.collage.layers.first { $0.id == studio.selected } }
+
+    private var layerBrowser: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text("Layers").font(.headline)
+                Text(String(studio.collage.layers.count)).font(Desk.small).foregroundStyle(Desk.muted)
+                Spacer()
+                Button("Arrange…") { sheet = .layers }.disabled(studio.collage.layers.isEmpty)
+                    .font(Desk.label).buttonStyle(.plain).foregroundStyle(StudioDesign.accent)
+            }.padding(.horizontal, 16).frame(height: 54)
+            if studio.collage.layers.count > 6 || !layerSearch.isEmpty {
+                DeskSearch(prompt: "Find a layer", text: $layerSearch).focused($searchingLayers).padding(.horizontal, 12).padding(.bottom, 12)
+            }
+            Divider()
+            ScrollViewReader { reader in
+                ScrollView {
+                    LazyVStack(spacing: 3) {
+                        if studio.collage.layers.isEmpty {
+                            Text("Imported photos, text and stickers appear here.").font(Desk.small)
+                                .foregroundStyle(Desk.muted).padding()
+                        } else {
+                            let rows = studio.collage.layers.reversed().filter {
+                                layerSearch.isEmpty || layerName($0).localizedCaseInsensitiveContains(layerSearch)
+                            }
+                            if rows.isEmpty { Text("No matching layers").font(Desk.small).padding() }
+                            ForEach(rows) { layer in layerRow(layer).id(layer.id) }
+                        }
+                    }.padding(8)
+                }.onChange(of: studio.selected, initial: true) { _, id in
+                    if let id { reader.scrollTo(id) }
+                }
+            }
+            Divider()
+            HStack(spacing: 3) {
+                Button { studio.moveSelected(toFront: true) } label: { Image(systemName: "square.3.layers.3d.top.filled") }.help("Bring to front")
+                Button { studio.moveSelected(toFront: false) } label: { Image(systemName: "square.3.layers.3d.bottom.filled") }.help("Send to back")
+                Spacer()
+                Button { duplicateLayer() } label: { Image(systemName: "plus.square.on.square") }
+                    .keyboardShortcut("d").help("Duplicate layer  ⌘D")
+                Button { studio.deleteSelected() } label: { Image(systemName: "trash") }.help("Delete layer")
+            }.buttonStyle(DeskButton()).padding(9).disabled(studio.selected == nil || multipleSelection.count > 1)
+        }.background(Desk.paper)
+    }
+
+    private func duplicateLayer() {
+        guard var copy = selectedLayer else { return }
+        copy.id = UUID(); copy.groupID = nil
+        copy.x += 0.03; copy.y += 0.03; copy.constrain()
+        studio.collage.layers.append(copy)
+        studio.selected = copy.id
+    }
+
+    private func layerRow(_ layer: CollageLayer) -> some View {
+        let active = layer.id == studio.selected || multipleSelection.contains(layer.id)
+        let title = layer.isPhoto ? String(layerName(layer).prefix(while: { $0 != "," })) : layer.displayName
+        return HStack(spacing: 6) {
+            Button {
+                multipleSelection = []
+                studio.selected = layer.id
+            } label: {
+                HStack(spacing: 10) {
+                    if layer.photo != nil {
+                        PhotoSurface(data: layer.photo, key: layer.id.uuidString, pixels: 104, asynchronous: true) { image in
+                            Image(uiImage: image).resizable().scaledToFill()
+                        }.frame(width: 32, height: 32).clipShape(RoundedRectangle(cornerRadius: 5))
+                    } else {
+                        Image(systemName: layer.isPhoto ? "rectangle.dashed" : layer.isText ? "textformat" : "sparkles")
+                            .font(.system(size: 16)).frame(width: 32, height: 32)
+                            .foregroundStyle(active ? StudioDesign.accent : Desk.muted)
+                            .background(.white, in: RoundedRectangle(cornerRadius: 5))
+                    }
+                    Text(title).font(.system(size: 15, weight: active ? .semibold : .regular)).lineLimit(1)
+                    Spacer(minLength: 0)
+                }.contentShape(Rectangle())
+            }
+            if layer.groupID != nil { Image(systemName: "link").font(.caption) }
+            if active || hoverLayer == layer.id {
+                Button {
+                    studio.selected = layer.id; editingLayerID = layer.id; sheet = .selection
+                } label: { Image(systemName: "pencil").frame(width: 26, height: 30) }.help("Edit \(title)")
+            }
+        }.padding(6).buttonStyle(.plain)
+            .background(active ? Desk.selected : hoverLayer == layer.id ? .black.opacity(0.04) : .clear,
+                        in: RoundedRectangle(cornerRadius: 7))
+            .onHover { inside in hoverLayer = inside ? layer.id : nil }
+            .overlay(RoundedRectangle(cornerRadius: 7).stroke(dragDestination == layer.id ? StudioDesign.accent : .clear, lineWidth: 2))
+            .draggable(layer.id.uuidString)
+            .dropDestination(for: String.self) { items, _ in
+                guard items.count == 1, let source = UUID(uuidString: items[0]),
+                      source != layer.id,
+                      let from = studio.collage.layers.firstIndex(where: { $0.id == source }),
+                      let to = studio.collage.layers.firstIndex(where: { $0.id == layer.id }) else { return false }
+                studio.performEdit { collage in
+                    let moved = collage.layers.remove(at: from)
+                    collage.layers.insert(moved, at: to)
+                }
+                multipleSelection = []
+                studio.selected = source
+                return true
+            } isTargeted: { active in dragDestination = active ? layer.id : nil }
+            .help("Drag to reorder or right-click for layer actions")
+            .accessibilityAddTraits(active ? .isSelected : [])
+            .contextMenu {
+                Button("Edit…") { studio.selected = layer.id; editingLayerID = layer.id; sheet = .selection }
+                Button("Duplicate") { studio.selected = layer.id; duplicateLayer() }
+                Button("Bring to front") { studio.selected = layer.id; studio.moveSelected(toFront: true) }
+                Button("Send to back") { studio.selected = layer.id; studio.moveSelected(toFront: false) }
+                Divider()
+                Button("Delete", role: .destructive) { studio.selected = layer.id; studio.deleteSelected() }
+            }
+    }
+    private var inspector: some View {
+        VStack(spacing: 0) {
+            HStack {
+                let label = selectedLayer.map { $0.isPhoto ? "Photo" : $0.isText ? "Text" : "Sticker" } ?? "Canvas"
+                Text(multipleSelection.count > 1 ? "\(multipleSelection.count) layers" : label).font(.headline)
+                Spacer()
+                if studio.selected != nil {
+                    Button("Canvas") { studio.selected = nil; multipleSelection = [] }
+                        .font(Desk.label).foregroundStyle(StudioDesign.accent).buttonStyle(.plain).help("Deselect all")
+                } else {
+                    Button { sheet = .canvas } label: { Image(systemName: "slider.horizontal.3") }
+                        .buttonStyle(DeskButton()).help("Canvas settings")
+                }
+            }.padding(.horizontal, 18).frame(height: 54)
+            Divider()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    if let layer = selectedLayer {
+                        layerInspector(layer).id(layer.id)
+                    } else {
+                        canvasInspector
+                    }
+                }.padding(18).frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }.background(.white)
+    }
+
+    private var canvasInspector: some View {
+        Group {
+            Desk.heading("Size")
+            VStack(spacing: 3) {
+                DeskFormatPicker(format: canvasFormat)
+            }
+            if studio.collage.format == .wallpaper {
+                Button("Customize dimensions…") { sheet = .canvas }.font(Desk.label)
+            }
+            Divider()
+            Desk.heading("Background")
+            HStack(spacing: 7) {
+                ForEach([Paint.white, Paint.cream, Paint(0.94,0.77,0.66), Paint(0.69,0.79,0.74),
+                         Paint(0.52,0.65,0.78), Paint(0.12,0.15,0.22)], id: \.red) { color in
+                    Button {
+                        studio.replaceCanvas { $0.backdrop = .color; $0.primary = color; $0.paperTexture = nil }
+                    } label: {
+                        Circle().fill(color.color).aspectRatio(1, contentMode: .fit)
+                            .overlay(Circle().stroke(Desk.line))
+                            .overlay { if studio.collage.backdrop == .color && studio.collage.primary == color {
+                                Image(systemName: "checkmark").font(.caption.bold()).foregroundStyle(color.red > 0.55 ? Desk.ink : Color.white)
+                            } }
+                    }.buttonStyle(.plain).accessibilityLabel("Set background color")
+                }
+                ColorPicker("Custom color", selection: Binding(get: { studio.collage.primary.color }, set: { value in
+                    studio.replaceCanvas { $0.backdrop = .color; $0.primary = Paint(value); $0.paperTexture = nil }
+                })).labelsHidden()
+            }.frame(height: 28)
+            if studio.collage.backdrop == .designs && WallpaperDesign.find(studio.collage.wallpaperDesign).border != nil {
+                Text(WallpaperDesign.find(studio.collage.wallpaperDesign).name).font(Desk.small).foregroundStyle(Desk.muted)
+                HStack(spacing: 3) {
+                    ForEach(WallpaperDesign.journals) { design in
+                        if let border = design.border {
+                            Button {
+                                studio.replaceCanvas { $0.wallpaperDesign = design.id }
+                            } label: { Image(systemName: border.symbol).frame(maxWidth: .infinity) }
+                                .buttonStyle(DeskButton(selected: design.id == studio.collage.wallpaperDesign))
+                                .help(border.label).accessibilityLabel(border.label)
+                        }
+                    }
+                }
+            }
+            inspectorButton("All backgrounds…", "paintpalette") { sheet = .background }
+            Divider()
+            Desk.heading("Layout")
+            inspectorButton("Choose template…", "square.grid.2x2") { sheet = .templates }
+            if studio.collage.emptySlots > 0 {
+                PhotosPicker(selection: $photoItems, maxSelectionCount: nil, selectionBehavior: .ordered, matching: .images) {
+                    Label(photoAction, systemImage: "photo.badge.plus").frame(maxWidth: .infinity, alignment: .leading)
+                }.buttonStyle(DeskButton(strong: true)).disabled(importing)
+            }
+        }
+    }
+
+    private func inspectorButton(_ label: String, _ symbol: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(label, systemImage: symbol).frame(maxWidth: .infinity, alignment: .leading)
+        }.buttonStyle(DeskButton(bordered: true))
+    }
+
+    @ViewBuilder private func layerInspector(_ layer: CollageLayer) -> some View {
+        if multipleSelection.count > 1 {
+            inspectorButton("Align and group…", "square.3.layers.3d") { sheet = .layers }
+            Button("Delete selection", role: .destructive) { deleteMultiple() }
+        } else {
+            if layer.isPhoto {
+                inspectorButton(layer.photo == nil ? "Photo library…" : "Replace photo…", "photo") { chooseFrame(layer.id) }
+                inspectorButton("Choose file…", "folder") { choosingReplacement = true }
+            }
+            Button { editingLayerID = layer.id; sheet = .selection } label: {
+                Label(layer.isPhoto ? "Crop and style…" : layer.isText ? "Edit text…" : "Edit sticker…", systemImage: "pencil")
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }.buttonStyle(DeskButton(strong: true))
+        }
+        Divider()
+        Desk.heading("Transform")
+        valueControl("Width", layer, \.width, range: 1...150, multiplier: 100, suffix: "%")
+        valueControl("Rotation", layer, \.angle, range: -180...180, suffix: "°")
+        valueControl("Center X", layer, \.x, range: 0...100, multiplier: 100, suffix: "%")
+        valueControl("Center Y", layer, \.y, range: 0...100, multiplier: 100, suffix: "%")
+        HStack {
+            Button { updateSelection { $0.x = 0.5 } } label: { Image(systemName: "align.horizontal.center") }.help("Center horizontally")
+            Button { updateSelection { $0.y = 0.5 } } label: { Image(systemName: "align.vertical.center") }.help("Center vertically")
+            Spacer()
+            Button("Straighten") { updateSelection { $0.angle = 0 } }.disabled(layer.angle == 0)
+        }.buttonStyle(DeskButton(bordered: true))
+        if multipleSelection.count < 2 {
+            Divider()
+            if layer.isText {
+                Desk.heading("Typography")
+                Picker("Font", selection: property(layer, \.typeface)) {
+                    ForEach(Typeface.allCases, id: \.self) { face in Text(face.rawValue).tag(face) }
+                }.pickerStyle(.menu)
+                valueControl("Type size", layer, \.fontSize, range: 8...220)
+                ColorPicker("Text color", selection: paintBinding(property(layer, \.textColor)))
+            } else if layer.isPhoto {
+                Desk.heading("Frame")
+                Picker("Border", selection: property(layer, \.borderStyle)) {
+                    Text("Default").tag(nil as PhotoBorderStyle?)
+                    ForEach(PhotoBorderStyle.allCases, id: \.self) { style in Text(style.rawValue).tag(Optional(style)) }
+                }.pickerStyle(.menu)
+                valueControl("Thickness", layer, \.border, range: 0...60)
+                ColorPicker("Border color", selection: paintBinding(property(layer, \.borderColor)))
+                inspectorButton("Decorations…", "paperclip") { sheet = .decorations }
+            }
+            inspectorButton("Duplicate layer", "plus.square.on.square", action: duplicateLayer)
+        }
+    }
+
+    private func property<T>(_ layer: CollageLayer, _ field: WritableKeyPath<CollageLayer,T>) -> Binding<T> {
+        Binding(get: {
+            (studio.collage.layers.first { $0.id == layer.id } ?? layer)[keyPath: field]
+        }, set: { value in
+            guard let i = studio.collage.layers.firstIndex(where: { $0.id == layer.id }) else { return }
+            studio.collage.layers[i][keyPath: field] = value
+        })
+    }
+
+    private func valueControl(_ label: String, _ layer: CollageLayer, _ field: WritableKeyPath<CollageLayer,Double>,
+                              range: ClosedRange<Double>, multiplier: Double = 1, suffix: String = "") -> some View {
+        let value = Binding<Double>(get: { property(layer, field).wrappedValue * multiplier }, set: { number in
+            guard number.isFinite, studio.selected == layer.id else { return }
+            let adjusted = min(range.upperBound, max(range.lowerBound, number)) / multiplier
+            if field == \.fontSize || field == \.border { property(layer, field).wrappedValue = adjusted }
+            else { updateSelection { $0[keyPath: field] = adjusted } }
+        })
+        return VStack(spacing: 3) {
+            HStack {
+                Text(label).font(Desk.label)
+                Spacer()
+                TextField(label, value: value, format: .number.precision(.fractionLength(0...1)))
+                    .focused($editingNumber, equals: label)
+                    .multilineTextAlignment(.trailing).textFieldStyle(.roundedBorder).font(Desk.small.monospacedDigit()).frame(width: 75)
+                Text(suffix).font(Desk.small).foregroundStyle(Desk.muted)
+            }
+            Slider(value: value, in: range, onEditingChanged: { editing in
+                if editing { studio.beginEdit() } else { studio.endEdit() }
+            }).accessibilityLabel(label)
         }
     }
 
@@ -287,6 +707,7 @@ struct EditorView: View {
     }
     #endif
 
+    #if !targetEnvironment(macCatalyst)
     private var header: some View {
         HStack(spacing: 12) {
             Button { Task { if await studio.saveAsync(final: true) { dismiss() } } } label: {
@@ -302,9 +723,7 @@ struct EditorView: View {
                     .padding(.horizontal, 16).frame(height: 42).foregroundStyle(.white)
                     .background(StudioDesign.accent, in: Capsule())
             }.disabled(importing || exporting).accessibilityLabel("Export collage")
-            #if targetEnvironment(macCatalyst)
-            .keyboardShortcut("e")
-            #endif
+
         }.padding(.horizontal, 12).padding(.vertical, 8).background(.white)
     }
     private var workspace: some View {
@@ -316,13 +735,9 @@ struct EditorView: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 2) {
                         Button { studio.undo() } label: { Image(systemName: "arrow.uturn.backward").frame(width: 44, height: 44) }.disabled(studio.undoHistory.isEmpty).accessibilityLabel("Undo")
-                        #if targetEnvironment(macCatalyst)
-                        .keyboardShortcut("z")
-                        #endif
+
                         Button { studio.redo() } label: { Image(systemName: "arrow.uturn.forward").frame(width: 44, height: 44) }.disabled(studio.redoHistory.isEmpty).accessibilityLabel("Redo")
-                        #if targetEnvironment(macCatalyst)
-                        .keyboardShortcut("z", modifiers: [.command, .shift])
-                        #endif
+
                         Divider().frame(height: 20).padding(.horizontal, 3)
                         Button { showCanvasGrid.toggle() } label: { Image(systemName: "grid").frame(width: 44, height: 44).background(showCanvasGrid ? StudioDesign.accent.opacity(0.1) : .clear, in: RoundedRectangle(cornerRadius: 10)) }
                             .accessibilityLabel(showCanvasGrid ? "Hide grid lines" : "Show grid lines").accessibilityValue(showCanvasGrid ? "On" : "Off")
@@ -353,7 +768,7 @@ struct EditorView: View {
                     .shadow(color: .black.opacity(0.08), radius: 16, y: 5)
                     .contextMenu { Button("Select objects…", systemImage: "square.stack.3d.up") { multipleSelection = []; sheet = .layers } }
                 Spacer(minLength: 0)
-                Text(studio.collage.layers.isEmpty ? "" : studio.selected == nil ? (ProcessInfo.processInfo.isMacCatalystApp ? "Click to select · Double-click to edit" : "Tap an item to select · Double-tap to edit") : "Drag to move · Resize at bottom right")
+                Text(studio.collage.layers.isEmpty ? "" : studio.selected == nil ? "Tap an item to select · Double-tap to edit" : "Drag to move · Resize at bottom right")
                     .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
                     .frame(maxWidth: availableWidth)
             }.padding(.vertical, 10).frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -409,6 +824,7 @@ struct EditorView: View {
             }
         }
     }
+    #endif
     private var photoAction: String {
         studio.collage.emptySlots == 0 ? "Photos" : "Fill \(counted(studio.collage.emptySlots, "frame"))"
     }
@@ -437,6 +853,43 @@ struct EditorView: View {
         }.background(StudioDesign.workspace)
     }
     private var exportPanel: some View {
+        #if targetEnvironment(macCatalyst)
+        HStack(spacing: 0) {
+            CanvasView(collage: .constant(studio.collage.withoutEmptyFrames), selected: .constant(nil), editing: false)
+                .aspectRatio(studio.collage.canvasRatio, contentMode: .fit)
+                .shadow(color: .black.opacity(0.12), radius: 10, y: 3)
+                .padding(34).frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Desk.paper).accessibilityLabel("Export preview")
+            Divider()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    Text(projectTitle).font(.title2.bold()).lineLimit(2)
+                    Text(Desk.pixels(studio.collage.exportSize)).font(Desk.small).foregroundStyle(Desk.muted)
+                    Desk.heading("Image format")
+                    Picker("Image format", selection: $exportJPEG) {
+                        Text("PNG").tag(false)
+                        Text("JPEG").tag(true)
+                    }.pickerStyle(.segmented).labelsHidden()
+                    Text(exportJPEG ? "Smaller file for sharing" : "Lossless image for maximum quality").font(Desk.small).foregroundStyle(Desk.muted)
+                    if studio.collage.emptySlots > 0 {
+                        Label("\(counted(studio.collage.emptySlots, "empty frame")) will be omitted.", systemImage: "info.circle").font(Desk.small)
+                        PhotosPicker(selection: $photoItems, maxSelectionCount: nil, selectionBehavior: .ordered, matching: .images) {
+                            Label(photoAction, systemImage: "photo.badge.plus")
+                        }.font(Desk.label)
+                    }
+                    Divider()
+                    Button { sheet = nil; toFinder = true; export(saveToPhotos: false) } label: {
+                        Label("Save image as…", systemImage: "folder").frame(maxWidth: .infinity, alignment: .leading)
+                    }.buttonStyle(DeskButton(strong: true)).keyboardShortcut(.defaultAction)
+                    inspectorButton("Save to Photos", "photo.on.rectangle") { sheet = nil; export(saveToPhotos: true) }
+                    inspectorButton("Share image…", "square.and.arrow.up") { sheet = nil; export(saveToPhotos: false) }
+                    if studio.collage.format == .wallpaper {
+                        NavigationLink("Wallpaper alignment tips") { WallpaperSetupHelp().navigationTitle("Wallpaper alignment") }
+                    }
+                }.padding(24).disabled(exporting)
+            }.frame(width: 330)
+        }.background(.white)
+        #else
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
                 CanvasView(collage: .constant(studio.collage.withoutEmptyFrames), selected: .constant(nil), editing: false)
@@ -452,16 +905,12 @@ struct EditorView: View {
                         Label(photoAction, systemImage: "photo.badge.plus").frame(maxWidth: .infinity, minHeight: 44)
                     }.buttonStyle(.bordered)
                 }
-                #if targetEnvironment(macCatalyst)
-                Button { sheet = nil; toFinder = true; export(saveToPhotos: false) } label: {
-                    Label("Save image as…", systemImage: "folder").frame(maxWidth: .infinity, minHeight: 44)
-                }.buttonStyle(.borderedProminent).disabled(exporting)
-                #endif
                 Button { sheet = nil; export(saveToPhotos: true) } label: { Label("Save to Photos", systemImage: "square.and.arrow.down") }.buttonStyle(StudioPrimaryButton()).disabled(exporting)
                 Button { sheet = nil; export(saveToPhotos: false) } label: { Label("Share image", systemImage: "square.and.arrow.up").frame(maxWidth: .infinity).padding(14) }.disabled(exporting)
                 if studio.collage.format == .wallpaper { NavigationLink("Wallpaper alignment tips") { WallpaperSetupHelp().navigationTitle("Wallpaper alignment") } }
             }.padding(24).frame(maxWidth: 650).frame(maxWidth: .infinity)
         }.background(StudioDesign.workspace)
+        #endif
     }
     @ViewBuilder private var wallpaperToggle: some View {
         if studio.collage.homeScreenGuide != nil {
@@ -572,7 +1021,7 @@ struct EditorView: View {
                 sheet = nil; pendingText = nil
             }, cancel: { sheet = nil; pendingText = nil })
 
-        } else { ContentUnavailableView("Select a layer", systemImage: "square.dashed", description: Text("Tap a photo or text box on your canvas.")) }
+        } else { ContentUnavailableView("Select a layer", systemImage: "square.dashed", description: Text("Select a photo or text box on your canvas.")) }
     }
     private func deleteMultiple() {
         studio.performEdit { $0.layers.removeAll { multipleSelection.contains($0.id) } }

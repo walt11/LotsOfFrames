@@ -64,7 +64,12 @@ struct CanvasView: View {
                                     Image(systemName: "photo.badge.plus")
                                         .font(.system(size: 17, weight: .medium))
                                         .foregroundStyle(.white.opacity(0.85))
-                                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                                        #if targetEnvironment(macCatalyst)
+                                        .frame(width: 26, height: 26)
+                                        #else
+                                        .frame(width: 44, height: 44)
+                                        #endif
+                                        .contentShape(Rectangle())
                                 } else {
                                     ViewThatFits(in: .horizontal) {
                                         Label("Choose photo", systemImage: "photo.badge.plus")
@@ -151,12 +156,18 @@ struct LayerView: View {
     @State private var measuredSize: CGSize = .zero
     @State private var startSize: CGSize = .zero
     // The same bounds drive drawing and hit testing. Keep a clear center for dragging.
+    #if targetEnvironment(macCatalyst)
+    private let handleRadius: CGFloat = 11
+    private var handlePadding: CGFloat { handleRadius }
+    #else
+    private let handleRadius: CGFloat = 22
     private var handlePadding: CGFloat {
         let size = manipulationStart == nil ? measuredSize : startSize
         return layer.isText || min(size.width, size.height) < 94 ? 44 : 0
     }
-    private var handleX: CGFloat { measuredSize.width / 2 + handlePadding - 22 }
-    private var handleY: CGFloat { measuredSize.height / 2 + handlePadding - 22 }
+    #endif
+    private var handleX: CGFloat { measuredSize.width / 2 + handlePadding - handleRadius }
+    private var handleY: CGFloat { measuredSize.height / 2 + handlePadding - handleRadius }
     @State private var pinchOriginal: CollageLayer?
     @GestureState private var rotation: Angle = .zero
     private enum Manipulation { case move, resize, rotate }
@@ -178,7 +189,10 @@ struct LayerView: View {
             .padding(selected ? handlePadding : 0)
             .overlay {
                 if selected {
-                    RoundedRectangle(cornerRadius: 4).stroke(Color.accentColor, lineWidth: 1.5)
+                    RoundedRectangle(cornerRadius: 4).stroke(StudioDesign.accent, lineWidth: 1.5)
+                        #if targetEnvironment(macCatalyst)
+                        .padding(handleRadius)
+                        #endif
                         .overlay(alignment: .topLeading) {
                             if edit != nil { handleIcon("pencil").accessibilityLabel("Edit selected layer") }
                         }
@@ -222,7 +236,7 @@ struct LayerView: View {
         return CGPoint(x: x * cos(angle) + y * sin(angle), y: -x * sin(angle) + y * cos(angle))
     }
     private func near(_ point: CGPoint, x: CGFloat, y: CGFloat) -> Bool {
-        abs(point.x - x) <= 22 && abs(point.y - y) <= 22
+        abs(point.x - x) <= handleRadius && abs(point.y - y) <= handleRadius
     }
     private var moveGesture: some Gesture {
         DragGesture(minimumDistance: 2, coordinateSpace: .named("collageCanvas"))
@@ -267,11 +281,19 @@ struct LayerView: View {
             }.onEnded { _ in manipulationStart = nil; snap?(SnapGuides()); endEdit?() }
     }
     private func handleIcon(_ symbol: String) -> some View {
+        #if targetEnvironment(macCatalyst)
+        Image(systemName: symbol).font(.system(size: 10, weight: .semibold))
+            .foregroundStyle(.white).frame(width: 19, height: 19)
+            .background(StudioDesign.accent, in: Circle())
+            .overlay(Circle().stroke(.white, lineWidth: 1))
+            .frame(width: handleRadius * 2, height: handleRadius * 2)
+        #else
         Image(systemName: symbol).font(.system(size: 13, weight: .bold))
             .foregroundStyle(.white).frame(width: 28, height: 28)
             .background(Color.accentColor, in: Circle())
             .overlay(Circle().stroke(.white, lineWidth: 2))
             .frame(width: 44, height: 44).contentShape(Rectangle())
+        #endif
     }
     @ViewBuilder private var content: some View {
         if layer.isPhoto, layer.photo == nil, let color = layer.emptyFrameColor, let ratio = layer.crop?.fixedRatio, ratio > 0 {

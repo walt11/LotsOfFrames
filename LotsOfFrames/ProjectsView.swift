@@ -27,8 +27,48 @@ struct ProjectsView: View {
     @State private var backupURL: URL?
     @State private var loading = false
     @State private var savingNewProject = false
+    #if targetEnvironment(macCatalyst)
+    private typealias ProjectSetup = DesktopSetup
+    #else
+    private typealias ProjectSetup = NewProjectFlow
+    #endif
+    private func templateBrowser(target: CanvasFormat?) -> some View {
+        TemplateGallery(apply: { template, layout, _ in
+            if target == nil { name = "" }
+            create(layout, fallbackName: template.name, keepFormat: true)
+        }, customTemplates: customTemplates, deleteCustom: { id in
+            do {
+                let updated = customTemplates.filter { $0.id != id }
+                try SavedTemplate.store(updated)
+                customTemplates = updated
+            } catch { self.error = error.localizedDescription }
+        }, renameCustom: { id, name in
+            do {
+                var updated = customTemplates
+                if let index = updated.firstIndex(where: { $0.id == id }) { updated[index].name = name }
+                try SavedTemplate.store(updated); customTemplates = updated
+            } catch { self.error = error.localizedDescription }
+        }, wallpaper: target == .wallpaper ? wallpaperSize.clamped : .thisDevice, targetFormat: target)
+    }
+    #if targetEnvironment(macCatalyst)
+    @State private var browseTemplates = false
+    @AppStorage("desktopProjectList") private var listMode = false
+    #endif
     var body: some View {
+        #if targetEnvironment(macCatalyst)
+        if let project = active {
+            EditorView(project: project, closeProject: { active = nil })
+        } else { library }
+        #else
+        library
+        #endif
+    }
+    private var library: some View {
         NavigationStack {
+            Group {
+                #if targetEnvironment(macCatalyst)
+                desktopLibrary
+                #else
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
                     HStack(alignment: .top) {
@@ -41,21 +81,12 @@ struct ProjectsView: View {
                             Button("Import backup", systemImage: "square.and.arrow.down") { importingBackup = true }
                             Button("Recently Deleted", systemImage: "trash") { recovering = true }
                             Toggle("Sort by name", isOn: $sortByName)
-                            #if targetEnvironment(macCatalyst)
-                            if DesktopDelegate.updatesAvailable {
-                                Divider()
-                                Button("Check for Updates…", systemImage: "arrow.down.circle") { DesktopDelegate.checkForUpdates() }
-                            }
-                            #endif
                         } label: { Image(systemName: "ellipsis").font(.title3).frame(width: 44, height: 44).background(.white, in: Circle()) }
                         .accessibilityLabel("Project library options")
                     }
                     Button { name = ""; templates = false; canvasFormat = .portrait; wallpaperSize = .thisDevice; creating = true } label: {
                         Label("New project", systemImage: "plus")
                     }.buttonStyle(StudioPrimaryButton())
-                    #if targetEnvironment(macCatalyst)
-                    .frame(maxWidth: 240).keyboardShortcut("n")
-                    #endif
                     if !projects.isEmpty {
                         StudioSearch(prompt: "Search projects", text: $search)
                         HStack {
@@ -83,7 +114,7 @@ struct ProjectsView: View {
                     } else if visibleProjects.isEmpty && !loading {
                         ContentUnavailableView.search(text: search)
                     }
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: ProcessInfo.processInfo.isMacCatalystApp ? 215 : 155), spacing: 16)], spacing: 20) {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 155), spacing: 16)], spacing: 20) {
                         ForEach(visibleProjects) { project in
                             VStack(alignment: .leading, spacing: 0) {
                                 Button {
@@ -118,6 +149,8 @@ struct ProjectsView: View {
                     Text("© \(String(Calendar.current.component(.year, from: Date()))) John Walter. All rights reserved.")
                         .font(.caption2).foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(.top, 8)
                 }.padding(24).frame(maxWidth: 1100).frame(maxWidth: .infinity)
+            }
+                #endif
             }
             .background(StudioDesign.workspace)
             .foregroundStyle(StudioDesign.ink)
@@ -161,12 +194,14 @@ struct ProjectsView: View {
                     } catch { self.error = "Could not import backup. \(error.localizedDescription)" }
                 }
             }
+            #if !targetEnvironment(macCatalyst)
             .fullScreenCover(item: $active, onDismiss: { reload() }) { project in EditorView(project: project) }
+            #endif
             .sheet(isPresented: $creating, onDismiss: {
                 if let project = pendingOpen { pendingOpen = nil; active = project }
             }) {
                 NavigationStack {
-                    NewProjectFlow(name: $name, format: $canvasFormat, wallpaper: $wallpaperSize, blank: {
+                    ProjectSetup(name: $name, format: $canvasFormat, wallpaper: $wallpaperSize, blank: {
                         var collage = Collage(); collage.backdrop = .color; collage.primary = .white
                         create(collage)
                     }, template: { templates = true })
@@ -176,24 +211,13 @@ struct ProjectsView: View {
                         .navigationTitle("New project")
                         .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { creating = false } } }
                         .navigationDestination(isPresented: $templates) {
-                            TemplateGallery(apply: { template, layout, _ in
-                                create(layout, fallbackName: template.name, keepFormat: true)
-                            }, customTemplates: customTemplates, deleteCustom: { id in
-                                do {
-                                    let updated = customTemplates.filter { $0.id != id }
-                                    try SavedTemplate.store(updated)
-                                    customTemplates = updated
-                                } catch { self.error = error.localizedDescription }
-                            }, renameCustom: { id, name in
-                                do {
-                                    var updated = customTemplates
-                                    if let index = updated.firstIndex(where: { $0.id == id }) { updated[index].name = name }
-                                    try SavedTemplate.store(updated); customTemplates = updated
-                                } catch { self.error = error.localizedDescription }
-                            }, wallpaper: canvasFormat == .wallpaper ? wallpaperSize.clamped : .thisDevice, targetFormat: canvasFormat)
+                            templateBrowser(target: canvasFormat)
                                 .navigationTitle("Templates")
                         }
                 }
+                #if targetEnvironment(macCatalyst)
+                .desktopSheet(width: templates ? 960 : 740, height: templates ? 720 : 560)
+                #endif
             }
             .alert("Delete \(selectedProjects.count) projects?", isPresented: $confirmBatchDelete) {
                 Button("Delete", role: .destructive) { deleteSelectedProjects() }
@@ -284,7 +308,9 @@ struct ProjectsView: View {
             defer { savingNewProject = false }
             do {
                 try await ProjectDisk.shared.save(project)
-                pendingOpen = project; templates = false; creating = false
+                if creating {
+                    pendingOpen = project; templates = false; creating = false
+                } else { active = project }
             } catch { self.error = error.localizedDescription }
         }
     }
@@ -466,3 +492,190 @@ struct RecoveryView: View {
         } catch { self.error = error.localizedDescription }
     }
 }
+
+#if targetEnvironment(macCatalyst)
+private extension ProjectsView {
+    func newDesktopProject(_ format: CanvasFormat = .portrait) {
+        name = ""
+        templates = false
+        canvasFormat = format
+        wallpaperSize = .thisDevice
+        creating = true
+    }
+
+    func libraryItem(_ label: String, _ icon: String, selected: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                Image(systemName: icon).frame(width: 21)
+                Text(label)
+                Spacer()
+            }.padding(.vertical, 4)
+        }.buttonStyle(DeskButton(selected: selected))
+    }
+
+    var desktopLibrary: some View {
+        HStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 10) {
+                    Image(systemName: "rectangle.3.group.fill").font(.system(size: 20))
+                        .frame(width: 36, height: 36).foregroundStyle(.white)
+                        .background(StudioDesign.accent, in: RoundedRectangle(cornerRadius: 9))
+                    Text("LotsOfFrames").font(.system(size: 21, weight: .bold)).tracking(-0.6)
+                }.padding(.vertical, 15).padding(.leading, 6)
+                Button { newDesktopProject() } label: {
+                    HStack { Label("New project", systemImage: "plus"); Spacer(); Text("⌘N").opacity(0.8) }
+                        .padding(.vertical, 6)
+                }.buttonStyle(DeskButton(strong: true)).keyboardShortcut("n")
+                Desk.heading("Library").padding(.top, 25).padding(7)
+                libraryItem("Projects", "rectangle.stack", selected: !browseTemplates) { browseTemplates = false }
+                libraryItem("Templates", "square.grid.2x2", selected: browseTemplates) {
+                    name = ""; browseTemplates = true; selecting = false; selectedProjects = []
+                }
+                libraryItem("Recently Deleted", "trash") { recovering = true }
+                Spacer()
+                Divider()
+                libraryItem("Import backup…", "square.and.arrow.down") { importingBackup = true }
+                if DesktopDelegate.updatesAvailable {
+                    libraryItem("Check for Updates…", "arrow.down.circle") { DesktopDelegate.checkForUpdates() }
+                }
+            }.padding(16).frame(width: 242).background(Desk.paper)
+            Divider()
+            if browseTemplates {
+                templateBrowser(target: nil)
+            } else {
+                VStack(spacing: 0) {
+                    HStack(spacing: 12) {
+                        Text("Projects").font(.system(size: 24, weight: .bold))
+                        Spacer()
+                        DeskSearch(prompt: "Search projects", text: $search).frame(maxWidth: 280)
+                        Menu {
+                            Button { sortByName = false } label: { Label("Last modified", systemImage: sortByName ? "clock" : "checkmark") }
+                            Button { sortByName = true } label: { Label("Name", systemImage: sortByName ? "checkmark" : "textformat") }
+                        } label: {
+                            Label(sortByName ? "Name" : "Last modified", systemImage: "arrow.up.arrow.down")
+                                .font(Desk.label).foregroundStyle(Desk.ink)
+                        }
+                        Divider().frame(height: 22)
+                        Button { listMode.toggle() } label: { Image(systemName: listMode ? "square.grid.2x2" : "list.bullet") }
+                            .buttonStyle(DeskButton()).help(listMode ? "Grid view" : "List view")
+                    }.padding(.horizontal, 28).frame(height: 72)
+                    Divider()
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 18) {
+                            if search.isEmpty && !selecting {
+                                Text("Start a project").font(.title3.bold())
+                                HStack(spacing: 12) {
+                                    ForEach(CanvasFormat.allCases, id: \.self) { format in
+                                        formatCard(format)
+                                    }
+                                }
+                                Divider().padding(.vertical, 8)
+                            }
+                            HStack {
+                                Text(selecting ? "\(selectedProjects.count) selected" : search.isEmpty ? "Your projects" : "Search results")
+                                    .font(.title3.bold())
+                                Spacer()
+                                if selecting {
+                                    Button(selectAllTitle) { selectedProjects = allVisibleSelected ? [] : visibleIDs }
+                                    Button("Delete", systemImage: "trash", role: .destructive) { confirmBatchDelete = true }
+                                        .disabled(selectedProjects.isEmpty)
+                                }
+                                if !projects.isEmpty {
+                                    Button(selecting ? "Done" : "Select") { selecting.toggle(); selectedProjects = [] }
+                                        .buttonStyle(DeskButton(bordered: true))
+                                }
+                            }
+                            if loading {
+                                ProgressView().frame(maxWidth: .infinity)
+                            } else if projects.isEmpty {
+                                starters
+                            } else if visibleProjects.isEmpty {
+                                ContentUnavailableView.search(text: search)
+                            } else {
+                                LazyVGrid(columns: listMode ? [GridItem(.flexible())] : [GridItem(.adaptive(minimum: 200, maximum: 320), spacing: 18)], spacing: listMode ? 4 : 20) {
+                                    ForEach(visibleProjects) { desktopProject($0) }
+                                }
+                            }
+                        }.padding(28)
+                    }
+                }
+            }
+        }.foregroundStyle(Desk.ink).background(.white)
+            .disabled(savingNewProject)
+            .overlay { if savingNewProject { ProgressView("Creating project…").padding(20).background(.regularMaterial) } }
+    }
+
+    func formatCard(_ format: CanvasFormat) -> some View {
+        let ratio = format == .wallpaper ? WallpaperSize.thisDevice.ratio : format.ratio
+        let size = format == .wallpaper ? WallpaperSize.thisDevice.size : CGSize(width: 1800, height: (1800 / ratio).rounded())
+        return Button { newDesktopProject(format) } label: {
+            VStack(spacing: 6) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 3).fill(.white)
+                        .overlay(RoundedRectangle(cornerRadius: 3).stroke(StudioDesign.accent, lineWidth: 1.5))
+                        .frame(width: 43 * min(ratio, 1), height: 43 / max(1, ratio))
+                    Image(systemName: "plus").font(.system(size: 13, weight: .semibold)).foregroundStyle(StudioDesign.accent)
+                }.frame(height: 54)
+                Text(format == .wallpaper ? "Wallpaper" : format.rawValue).font(Desk.label)
+                Text(Desk.pixels(size)).font(.system(size: 12)).foregroundStyle(Desk.muted).minimumScaleFactor(0.75)
+            }.padding(.vertical, 12).frame(maxWidth: .infinity)
+        }.buttonStyle(DeskButton(bordered: true)).help("New \(format.rawValue.lowercased()) project")
+    }
+
+    var starters: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            Text("Your saved projects will appear here. Try a layout to get started.").font(.body).foregroundStyle(Desk.muted)
+            HStack(spacing: 16) {
+                ForEach([CollageTemplate.monthly[0], .booksRead, CollageTemplate.decorative[2], CollageTemplate.photoPiles[0]]) { item in
+                    Button {
+                        name = ""
+                        create(item.makeCollage(), fallbackName: item.name, keepFormat: true)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 10) {
+                            let draft = TemplatePreviews.collage(for: item, wallpaper: .thisDevice)
+                            CanvasView(collage: .constant(draft), selected: .constant(nil), editing: false)
+                                .aspectRatio(draft.canvasRatio, contentMode: .fit)
+                                .shadow(color: .black.opacity(0.09), radius: 4, y: 2)
+                                .padding(15).frame(maxWidth: .infinity).frame(height: 198)
+                                .background(Desk.paper, in: RoundedRectangle(cornerRadius: 9))
+                            Text(item.name).font(Desk.label).lineLimit(1)
+                            Text(counted(item.slots.count, "photo") + " · " + item.format.rawValue)
+                                .font(Desk.small).foregroundStyle(Desk.muted)
+                        }.contentShape(Rectangle())
+                    }.buttonStyle(.plain).hoverEffect(.highlight).help("Create from \(item.name)")
+                }
+            }
+            Button("Browse all templates", systemImage: "arrow.right") { name = ""; browseTemplates = true }
+                .buttonStyle(DeskButton(bordered: true))
+        }
+    }
+
+    func desktopProject(_ project: CollageProject) -> some View {
+        let selected = selectedProjects.contains(project.id)
+        return HStack(alignment: .center, spacing: 2) {
+            Button {
+                if selecting {
+                    if selected { selectedProjects.remove(project.id) } else { selectedProjects.insert(project.id) }
+                } else { open(project) }
+            } label: {
+                let layout = listMode ? AnyLayout(HStackLayout(spacing: 14)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+                layout {
+                    ProjectThumbnail(project: project).padding(6)
+                        .frame(maxWidth: listMode ? 58 : .infinity).frame(height: listMode ? 52 : 170)
+                        .background(Desk.paper, in: RoundedRectangle(cornerRadius: 7))
+                    Text(project.name).font(Desk.label).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                    Text(project.modified, style: .date).font(Desk.small).foregroundStyle(Desk.muted)
+                }.contentShape(Rectangle())
+            }.buttonStyle(.plain)
+            if selecting {
+                Image(systemName: selected ? "checkmark.circle.fill" : "circle").foregroundStyle(StudioDesign.accent)
+            } else {
+                Menu { projectActions(project) } label: { Image(systemName: "ellipsis").frame(width: 30, height: 30) }
+                    .accessibilityLabel("Actions for \(project.name)")
+            }
+        }.padding(9).background(selected ? Desk.selected : .white, in: RoundedRectangle(cornerRadius: 9))
+            .overlay(RoundedRectangle(cornerRadius: 9).stroke(selected ? StudioDesign.accent : Desk.line))
+            .contextMenu { if !selecting { projectActions(project) } }
+    }
+}
+#endif

@@ -4,7 +4,26 @@ The release runs on macOS 14 or newer, on Apple silicon and Intel. Download the 
 
 ## Using the desktop editor
 
-Create a project with ⌘N. Choose a canvas and start blank or from a template. Open Templates with ⇧⌘L, including Build a grid, A Year in Photos and Books Read. Use ⌘I or drop images from Finder onto the canvas. The Photos picker remains available. Use ⇧⌘T for text. Select a layer on the right and click the pencil to edit it, or double-click it on the canvas. Arrange lets you select multiple layers, group them and change their order. Use ⌘Z and ⇧⌘Z to undo and redo. Use ⌘E to export to a file, Photos, or the share menu.
+The Projects window offers grid and list views, search, sorting and multi-selection. Pick a canvas size to preview it and name the project, or choose Templates in the sidebar. Recently Deleted and backup import are also in the sidebar.
+
+Use the toolbar to import files, choose photos, add text and stickers, select templates or change the background. Dropping files from Finder on the canvas fills empty frames first. Click a frame in Layers and choose **Choose file…** to fill one specific frame.
+
+The Layers panel on the left lists the frontmost item first. Drag rows to change stacking order, right-click for layer actions, or open Arrange for grouping and alignment. Select an item to see its size, angle, position and appearance in the right inspector. Double-click an item for detailed editing. Click the canvas background or choose Canvas in the inspector to change canvas size or background.
+
+The bottom bar shows export dimensions, empty frames, panel visibility, alignment grid and zoom. Zoom is relative to the fitted canvas and never affects export size.
+
+| Action | Shortcut |
+|---|---|
+| New project from the library | ⌘N |
+| Import from Finder | ⌘I |
+| Insert text | ⇧⌘T |
+| Browse templates | ⇧⌘L |
+| Duplicate selected layer | ⌘D |
+| Undo / redo | ⌘Z / ⇧⌘Z |
+| Zoom in / out | ⌘= / ⌘− |
+| Fit canvas to workspace | ⌘0 |
+| Show or hide the grid | ⌘' |
+| Export to a file, Photos or the share menu | ⌘E |
 
 Projects are local to the Mac. To transfer a project between devices use the project's backup action and Import backup in the library menu. This does not require a cloud account.
 

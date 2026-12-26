@@ -59,11 +59,25 @@ struct LayerInspector: View {
             Button("OK") { photoError = nil }
         } message: { Text(photoError ?? "") }
     }
+    #if targetEnvironment(macCatalyst)
+    private var detailSurface: Color {
+        let ink = layer.textColor
+        let brightness = 0.2126 * ink.red + 0.7152 * ink.green + 0.0722 * ink.blue
+        return layer.isText && brightness > 0.6 ? Desk.ink : .white
+    }
+    #endif
     private var preview: some View {
         GeometryReader { geometry in
+            #if targetEnvironment(macCatalyst)
+            let panes = AnyLayout(VStackLayout(spacing: 14))
+            let paneWidth = max(1, geometry.size.width - 32)
+            let paneHeight = max(1, (geometry.size.height - 104) / 2)
+            #else
             let paneWidth = max(1, (geometry.size.width - 44) / 2)
             let paneHeight = max(1, geometry.size.height - 52)
-            HStack(alignment: .top, spacing: 12) {
+            let panes = AnyLayout(HStackLayout(alignment: .top, spacing: 12))
+            #endif
+            panes {
                 VStack(spacing: 8) {
                     CanvasView(collage: .constant(collage), selected: .constant(nil), editing: false, focusedLayer: layer.id)
                         .frame(width: min(paneWidth, paneHeight * collage.canvasRatio))
@@ -80,10 +94,14 @@ struct LayerInspector: View {
                         }
                     }
                     .frame(width: paneWidth, height: paneHeight)
+                    #if targetEnvironment(macCatalyst)
+                    .background(detailSurface, in: RoundedRectangle(cornerRadius: 10))
+                    #else
                     .background(Color(.systemGray5), in: RoundedRectangle(cornerRadius: 16))
+                    #endif
                     .clipped()
                     .accessibilityIdentifier("selectedLayerDetail")
-                    Text(tab == .crop ? "Pinch & drag to crop" : "Detail · upright")
+                    Text(tab == .crop ? "Drag to crop · Use Zoom to resize" : "Detail · upright")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
@@ -103,6 +121,13 @@ struct LayerInspector: View {
                     Spacer()
                 }.font(.caption).padding(.horizontal, 20).padding(.vertical, 8)
             }
+            #if targetEnvironment(macCatalyst)
+            Picker("Edit", selection: $tab) {
+                ForEach(layer.isPhoto ? [Tab.border, .crop, .layout, .arrange] : layer.isText ? [Tab.text, .layout, .arrange] : [Tab.object, .layout, .arrange], id: \.self) { item in
+                    Text(item.rawValue).tag(item)
+                }
+            }.pickerStyle(.segmented).labelsHidden().padding(.horizontal, 18).padding(.vertical, 10)
+            #else
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
                     ForEach(layer.isPhoto ? [Tab.border, .crop, .layout, .arrange] : layer.isText ? [Tab.text, .layout, .arrange] : [Tab.object, .layout, .arrange], id: \.self) { item in
@@ -115,6 +140,7 @@ struct LayerInspector: View {
                     }
                 }.padding(.horizontal, 16).padding(.vertical, 10)
             }
+            #endif
             Form {
                 if tab == .crop, let image = DecodedImages.image(layer.photo, key: layer.id.uuidString) {
                     Section("Zoom & crop") {
@@ -320,7 +346,7 @@ struct LayerEditingSession: View {
                     draft.layers.removeAll { $0.id == id }
                 })
             } else {
-                ContentUnavailableView("Layer removed", systemImage: "trash", description: Text("Tap Done to delete it, or Cancel to keep it and discard these edits."))
+                ContentUnavailableView("Layer removed", systemImage: "trash", description: Text("Choose Done to delete it, or Cancel to discard these edits."))
             }
         }
         .onPreferenceChange(PhotoLoadingPreference.self) { photoLoading = $0 }
