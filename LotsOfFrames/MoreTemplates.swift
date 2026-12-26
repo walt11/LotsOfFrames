@@ -22,10 +22,80 @@ extension CollageTemplate {
             },background:Paint(0.83,0.87,0.92),ink:.white,collection:.scrapbook)
         ]
     }()
+    static func monthlyTitle(year: Int, format: CanvasFormat) -> String {
+        format == .square ? "TWELVE MONTHS   /   \(year)" : "My Year in Photos  \(year)"
+    }
+
+    static let monthly: [Self] = {
+        let months = ["January", "February", "March", "April", "May", "June",
+                      "July", "August", "September", "October", "November", "December"]
+        let year = Calendar(identifier: .gregorian).component(.year, from: Date())
+        func layout(_ id: String, _ name: String, _ format: CanvasFormat, columns: Int,
+                    spacing: Double, width: Double, height: Double, rowStep: Double,
+                    background: Paint, placeholder: Paint, ink: Paint, face: Typeface,
+                    design: WallpaperDesign? = nil) -> Self {
+            let story = format == .story
+            let square = format == .square
+            let title = monthlyTitle(year: year, format: format)
+            var captions = [TemplateCaption(text: title, x: 0.5, y: story ? 0.105 : 0.073,
+                                            width: 0.90, fontSize: square ? 46 : 68, typeface: face, color: ink)]
+            var slots: [TemplateSlot] = []
+            for (index, month) in months.enumerated() {
+                let x = 0.5 + (Double(index % columns) - Double(columns - 1) / 2) * spacing
+                let top = (story ? 0.162 : 0.14) + Double(index / columns) * rowStep
+                slots.append(TemplateSlot(x: x, y: top + height / 2, width: width, height: height,
+                                          style: .none, borderWidth: 0))
+                captions.append(TemplateCaption(text: square ? month.uppercased() : month,
+                                                x: x, y: top + height + (story ? 0.019 : 0.025),
+                                                width: width, fontSize: square ? 24 : 34,
+                                                typeface: square ? .avenir : face, color: ink))
+            }
+            return Self(id: id, name: name, format: format, slots: slots, background: background,
+                        ink: ink, collection: .monthly, captions: captions, design: design,
+                        emptyFrameColor: placeholder)
+        }
+        return [
+            layout("monthly-portrait", "A Photo a Month", .portrait, columns: 3,
+                   spacing: 0.309, width: 0.285, height: 0.144, rowStep: 0.211,
+                   background: Paint(0.975, 0.964, 0.92), placeholder: Paint(0.55, 0.64, 0.56),
+                   ink: Paint(0.13, 0.27, 0.22), face: .baskerville),
+            layout("monthly-square", "Twelve Months", .square, columns: 4,
+                   spacing: 0.235, width: 0.217, height: 0.217, rowStep: 0.283,
+                   background: Paint(1, 0.94, 0.895), placeholder: Paint(0.77, 0.48, 0.39),
+                   ink: Paint(0.37, 0.15, 0.11), face: .futura),
+            layout("monthly-story", "Starlit Year", .story, columns: 3,
+                   spacing: 0.279, width: 0.255, height: 0.14, rowStep: 0.185,
+                   background: WallpaperDesign.starlitLibrary.base, placeholder: Paint(0.175, 0.174, 0.245),
+                   ink: .white, face: .didot, design: .starlitLibrary)
+        ]
+    }()
+
+    static let booksRead: Self = {
+        // Four columns of 2:3 covers on a Story canvas, filled in reading order.
+        let width = 0.184
+        let height = width * CanvasFormat.story.ratio * 1.5
+        let covers = (0..<16).map { index in
+            TemplateSlot(x: 0.5 + (Double(index % 4) - 1.5) * 0.204,
+                         y: 0.52 + (Double(index / 4) - 1.5) * 0.1665,
+                         width: width, height: height, style: .none, borderWidth: 0)
+        }
+        let year = Calendar(identifier: .gregorian).component(.year, from: Date())
+        let sky = WallpaperDesign.starlitLibrary
+        return Self(id: "books-read", name: "Books Read", format: .story, slots: covers,
+                    background: sky.base, ink: sky.accent, collection: .clean,
+                    captions: [
+                        TemplateCaption(text: "Books Read in \(year)", x: 0.5, y: 0.115, width: 0.93,
+                                        fontSize: 86, typeface: .didot, color: .white),
+                        TemplateCaption(text: "My reading journal", x: 0.5, y: 0.884, width: 0.78,
+                                        fontSize: 32, typeface: .typewriter, color: .white)
+                    ], design: sky, emptyFrameColor: Paint(0.175, 0.174, 0.245))
+    }()
+
     static let cleanGrids: [Self] = {
         let white = Paint.white
         return [
             Self(id:"center-note",name:"Center Note",format:.square,slots:[box(0.07,0.07,0.42,0.42),box(0.51,0.07,0.42,0.42),box(0.07,0.51,0.42,0.42),box(0.51,0.51,0.42,0.42)],background:white,ink:white,collection:.clean,captions:[TemplateCaption(text:"our story",x:0.50,y:0.50,width:0.25,fontSize:42,paper:white)]),
+            booksRead,
             Self(id:"love-mosaic",name:"Love Mosaic",format:.square,slots:(1..<9).map { index in box(0.07+Double(index%3)*0.29,0.07+Double(index/3)*0.29,0.27,0.27) },background:white,ink:white,collection:.clean,captions:[TemplateCaption(text:"LO\nVE",x:0.205,y:0.205,width:0.20,fontSize:72)]),
             Self(id:"hero-caption",name:"A Moment",format:.portrait,slots:[box(0.07,0.26,0.86,0.65)],background:white,ink:white,collection:.clean,captions:[TemplateCaption(text:"a moment to remember",x:0.5,y:0.14,width:0.76,fontSize:42)]),
             Self(id:"yours-mine",name:"Yours & Mine",format:.square,slots:[box(0.07,0.07,0.41,0.41),box(0.52,0.52,0.41,0.41)],background:white,ink:white,collection:.clean,captions:[TemplateCaption(text:"your name",x:0.73,y:0.275,width:0.36,fontSize:40),TemplateCaption(text:"my name",x:0.275,y:0.73,width:0.36,fontSize:40)]),
@@ -94,4 +164,43 @@ extension CollageTemplate {
                 print(0.47,0.79,0.42,0.25,-4,.clip,teal)],blue,.portrait)
         return [item0, item1, item2, item3, item4, item5, item6, item7, item8, item9]
     }()
+}
+
+extension CollageTemplate {
+    /// Prefer nearly square photos. For uneven counts, distribute the extra
+    /// photos among the first rows and expand the shorter rows to full width.
+    static func automaticGrid(count: Int, format: CanvasFormat, wallpaper: WallpaperSize) -> Self {
+        precondition(count > 0)
+        let ratio = format == .wallpaper ? wallpaper.ratio : format.ratio
+        func score(_ rows: Int) -> Double {
+            let columns = count / rows
+            let extra = count % rows
+            func cost(_ n: Int) -> Double {
+                let aspect = ratio * Double(rows) / Double(n)
+                return pow(log(aspect), 2)
+            }
+            let regular = Double((rows - extra) * columns) * cost(columns)
+            let wider = Double(extra * (columns + 1)) * cost(columns + 1)
+            return (regular + wider) / Double(count) + (extra == 0 ? 0 : 0.06)
+        }
+        let rows = (1...count).min { score($0) < score($1) } ?? 1
+        let maxColumns = (count + rows - 1) / rows
+        // Keep gutters equal in pixels and small enough for dense grids.
+        let gap = min(0.014 * min(ratio, 1), 0.14 / Double(rows), 0.14 * ratio / Double(maxColumns))
+        let dx = gap / ratio
+        let h = (1 - gap) / Double(rows) - gap
+        var slots: [TemplateSlot] = []
+        for row in 0..<rows {
+            let columns = count / rows + (row < count % rows ? 1 : 0)
+            let w = (1 - dx) / Double(columns) - dx
+            for col in 0..<columns {
+                slots.append(TemplateSlot(x: dx + w / 2 + Double(col) * (w + dx),
+                                          y: gap + h / 2 + Double(row) * (h + gap),
+                                          width: w, height: h, style: .none, borderWidth: 0))
+            }
+        }
+        return Self(id: "grid-builder-\(count)", name: "\(count)-Photo Grid", format: format,
+                    slots: slots, background: .white, ink: .white, collection: .clean,
+                    emptyFrameColor: Paint(0.52, 0.61, 0.67))
+    }
 }

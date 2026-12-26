@@ -1,6 +1,6 @@
 # LotsOfFrames
 
-A native SwiftUI collage studio for iPhone and iPad, requiring iOS 17 or later. Open `LotsOfFrames.xcodeproj` and choose the LotsOfFrames scheme. `project.yml` is the XcodeGen source; the generated project is included.
+A SwiftUI collage studio for iPhone, iPad (iOS 17+) and Mac (macOS 14+). See the [Mac guide](Mac/README.md) for installation, keyboard shortcuts, signing and GitHub updates. Open `LotsOfFrames.xcodeproj` and choose the LotsOfFrames scheme. `project.yml` is the XcodeGen source; the generated project is included.
 
 ## Projects and recovery
 
@@ -14,7 +14,7 @@ Select beside Your projects limits bulk actions to the current search results. N
 
 The canvas-first editor has four destinations: Add, Backgrounds, Templates, and Arrange. Add offers Photos, Text, and Stickers. A compact selection strip provides size, precise positioning, an Edit button, and actions for ordering, duplication, and deletion. Deselect returns to the unobstructed canvas. The top bar shows the project name and Export; Back returns to Projects. Undo/redo, grid, screenshot visibility, canvas settings, and fullscreen live together in the canvas tool strip. Canvas settings contains size, screenshot guides, and Blank slate. Guides never appear in exports.
 
-Tap Add your first photo to open Photos directly. Add → Photos accepts multiple images. When frames are empty, the action shows how many can be filled. Photos fill those frames in selection order and extra photos go on the canvas. Original image bytes, resolution, and transparency are retained. Display copies are downsampled and cached. Choose one of 97 recolorable built-in designs, a solid color, two-color gradient, textured paper, or a background photo; background photos have zoom and positioning controls in Backgrounds. Preview changes against the collage, then choose Apply to save them as one undoable edit. Cancel or swipe down to discard.
+Tap Add your first photo to open Photos directly. Add → Photos accepts multiple images. When frames are empty, the action shows how many can be filled. Photos fill those frames in selection order and extra photos go on the canvas. Original image bytes, resolution, and transparency are retained. Display copies are downsampled and cached. Choose one of 102 recolorable built-in designs, a solid color, two-color gradient, textured paper, or a background photo; background photos have zoom and positioning controls in Backgrounds. Preview changes against the collage, then choose Apply to save them as one undoable edit. Cancel or swipe down to discard.
 
 Tap an object to select it. Drag to move, pinch to resize, and twist to rotate. The lower right handle resizes, the upper right rotates, and the pencil edits. Short captions have handles outside the text. The Size/Width slider and expandable Horizontal/Vertical sliders provide precise positioning. Fullscreen keeps a margin around the canvas and a scrollable toolbar for narrow formats.
 
@@ -31,6 +31,12 @@ Add → Text opens an empty caption field. Type your text and tap Add. Text boxe
 Stickers include shapes, decorative symbols, a cross, tape, paper notes, and emoji with custom input. Size changes width and height together. Decorative symbols retain their natural aspect ratio; shape outlines, color, and opacity are adjustable.
 
 ## Templates
+
+Choose Templates → Build a grid to fit 1–100 photos to the canvas. Drag the slider or use minus and plus for precise counts. Existing photos fill the grid first. Save the layout as a template to reuse it.
+
+For a year in photos, search templates for “monthly” and choose A Photo a Month (Portrait), Twelve Months (Square), or Starlit Year (Story). Set the year in the preview. Tap a frame for a specific month or add photos in January–December order. Starlit Year also supports all five background patterns.
+
+For a reading journal, choose Story → Choose a template → Clean grids → Books Read. Fill up to 16 book covers in reading order. Edit the year or footer by double-tapping the text. Pick stars, books, moons, hearts, or flowers in the template preview. Switch patterns later in Backgrounds without changing your colors, covers, or captions.
 
 Browse decorative, scrapbook, photo-pile, clean-grid, wallpaper, and custom layouts. Search by name or collection, star favorites, and filter favorites. Save any layout—including text-only or sticker-only designs—as a template. Long-press a custom template to rename or delete it.
 

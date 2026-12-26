@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		0078C52A05E31422FA382E46 /* LotsOfFramesUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA346935B877AF72884E82DF /* LotsOfFramesUITests.swift */; };
+		016BF862AD8A17C5BE22EFE3 /* Desktop.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3FF753BA8BAD277A97DFF0C /* Desktop.swift */; };
 		03F3545F43748C5EC43C7F4A /* LotsOfFramesApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 275F076A523103C7D2118DEE /* LotsOfFramesApp.swift */; };
 		11AF8B6076CA24649270A9F9 /* CollageTemplate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 400D30E8659CE8CD5955297D /* CollageTemplate.swift */; };
 		174A9112858187A83E3CB32B /* StudioStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 609C6456F67990F47F6F8D13 /* StudioStore.swift */; };
@@ -66,6 +67,7 @@
 		7E64EB6AB76D945E0469F799 /* PictureFrameMoulding.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PictureFrameMoulding.swift; sourceTree = "<group>"; };
 		B7344D41774199A1699C247E /* LayerInspector.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LayerInspector.swift; sourceTree = "<group>"; };
 		BDEAC7CE2655ABDDAB47D713 /* NewProjectFlow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NewProjectFlow.swift; sourceTree = "<group>"; };
+		C3FF753BA8BAD277A97DFF0C /* Desktop.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Desktop.swift; sourceTree = "<group>"; };
 		C4FCF16E07543497FC0C7260 /* EditorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditorView.swift; sourceTree = "<group>"; };
 		C935BFF255151C781EA651C0 /* ProjectsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectsView.swift; sourceTree = "<group>"; };
 		CA7CAC79E6D3705C1489C7F7 /* PhotoCropEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhotoCropEditor.swift; sourceTree = "<group>"; };
@@ -84,6 +86,7 @@
 				7B320B2451298AD480900970 /* Collage.swift */,
 				400D30E8659CE8CD5955297D /* CollageTemplate.swift */,
 				68C6B399950FFB0D18E98A17 /* DecorativeFrame.swift */,
+				C3FF753BA8BAD277A97DFF0C /* Desktop.swift */,
 				C4FCF16E07543497FC0C7260 /* EditorView.swift */,
 				B7344D41774199A1699C247E /* LayerInspector.swift */,
 				275F076A523103C7D2118DEE /* LotsOfFramesApp.swift */,
@@ -201,9 +204,10 @@
 			isa = PBXProject;
 			attributes = {
 				BuildIndependentTargetsInParallel = YES;
-				LastUpgradeCheck = 1430;
+				LastUpgradeCheck = 1600;
 				TargetAttributes = {
 					977BA1E36551CB31E60B592B = {
+						DevelopmentTeam = 76BJCJ4Q7X;
 						ProvisioningStyle = Automatic;
 					};
 					C04584F2DF34F2114E03D3B4 = {
@@ -253,6 +257,7 @@
 				3F1D1CED7E8E8FD5A9BC2AD5 /* Collage.swift in Sources */,
 				11AF8B6076CA24649270A9F9 /* CollageTemplate.swift in Sources */,
 				4D50B34131805F8674880FD0 /* DecorativeFrame.swift in Sources */,
+				016BF862AD8A17C5BE22EFE3 /* Desktop.swift in Sources */,
 				509049B02C92E5997E6662E4 /* EditorView.swift in Sources */,
 				7E74478A2664C16D18561CE9 /* LayerInspector.swift in Sources */,
 				03F3545F43748C5EC43C7F4A /* LotsOfFramesApp.swift in Sources */,
@@ -447,8 +452,10 @@
 					"@executable_path/Frameworks",
 					"@loader_path/Frameworks",
 				);
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.walt.LotsOfFramesTests;
 				SDKROOT = iphoneos;
+				SUPPORTS_MACCATALYST = YES;
 				TARGETED_DEVICE_FAMILY = "1,2";
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/LotsOfFrames.app/LotsOfFrames";
 			};
@@ -464,8 +471,10 @@
 					"@executable_path/Frameworks",
 					"@loader_path/Frameworks",
 				);
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.walt.LotsOfFramesTests;
 				SDKROOT = iphoneos;
+				SUPPORTS_MACCATALYST = YES;
 				TARGETED_DEVICE_FAMILY = "1,2";
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/LotsOfFrames.app/LotsOfFrames";
 			};
@@ -475,10 +484,16 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = Mac/LotsOfFrames.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 10;
+				CURRENT_PROJECT_VERSION = 12;
+				"CURRENT_PROJECT_VERSION[sdk=macosx*]" = 13;
+				DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER = NO;
+				DEVELOPMENT_TEAM = 76BJCJ4Q7X;
+				"ENABLE_HARDENED_RUNTIME[sdk=macosx*]" = YES;
 				GENERATE_INFOPLIST_FILE = YES;
+				"INFOPLIST_FILE[sdk=macosx*]" = Mac/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = LotsOfFrames;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "Save your finished collages to your photo library.";
@@ -489,9 +504,13 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
 				MARKETING_VERSION = 1.0;
+				"MARKETING_VERSION[sdk=macosx*]" = 1.0.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.walt.Collager;
+				"PRODUCT_BUNDLE_IDENTIFIER[sdk=macosx*]" = com.walt.LotsOfFrames.mac;
 				SDKROOT = iphoneos;
+				SUPPORTS_MACCATALYST = YES;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
@@ -501,10 +520,16 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = Mac/LotsOfFrames.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 10;
+				CURRENT_PROJECT_VERSION = 12;
+				"CURRENT_PROJECT_VERSION[sdk=macosx*]" = 13;
+				DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER = NO;
+				DEVELOPMENT_TEAM = 76BJCJ4Q7X;
+				"ENABLE_HARDENED_RUNTIME[sdk=macosx*]" = YES;
 				GENERATE_INFOPLIST_FILE = YES;
+				"INFOPLIST_FILE[sdk=macosx*]" = Mac/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = LotsOfFrames;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "Save your finished collages to your photo library.";
@@ -515,9 +540,13 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
 				MARKETING_VERSION = 1.0;
+				"MARKETING_VERSION[sdk=macosx*]" = 1.0.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.walt.Collager;
+				"PRODUCT_BUNDLE_IDENTIFIER[sdk=macosx*]" = com.walt.LotsOfFrames.mac.debug;
 				SDKROOT = iphoneos;
+				SUPPORTS_MACCATALYST = YES;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};

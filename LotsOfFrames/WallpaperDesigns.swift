@@ -11,6 +11,23 @@ struct WallpaperDesign: Identifiable {
     var motifs: [String] = []
     var arrangement: Int = 0
     static let collections = ["Everyday", "Halloween", "Christmas", "Thanksgiving", "New Year’s", "Valentine’s Day", "Easter", "4th of July"]
+    struct Border {
+        let label: String
+        let symbol: String
+    }
+    var border: Border?
+    private static func journal(_ id: String, _ name: String, _ label: String, _ symbol: String) -> WallpaperDesign {
+        WallpaperDesign(id: id, name: name, pattern: 7, base: Paint(0.047, 0.048, 0.107),
+                        accent: Paint(0.98, 0.81, 0.49), border: Border(label: label, symbol: symbol))
+    }
+    static let starlitLibrary = journal("starlit-library", "Starlit Library", "Stars", "star.fill")
+    static let journals: [WallpaperDesign] = [
+        starlitLibrary,
+        journal("golden-books", "Golden Books", "Books", "book.fill"),
+        journal("crescent-moons", "Crescent Moons", "Moons", "moon.fill"),
+        journal("golden-hearts", "Golden Hearts", "Hearts", "heart.fill"),
+        journal("golden-flowers", "Golden Flowers", "Flowers", "camera.macro")
+    ]
     static let all: [WallpaperDesign] = [
         .init(id: "sage-leaves", name: "Sage Leaves", pattern: 0, base: Paint(0.94, 0.95, 0.89), accent: Paint(0.40, 0.52, 0.39)),
         .init(id: "rose-garden", name: "Rose Garden", pattern: 6, base: Paint(0.98, 0.91, 0.89), accent: Paint(0.65, 0.38, 0.41), motifs: ["rose", "leaf"]),
@@ -24,7 +41,7 @@ struct WallpaperDesign: Identifiable {
         .init(id: "olive", name: "Olive Arches", pattern: 4, base: Paint(0.94, 0.94, 0.85), accent: Paint(0.49, 0.52, 0.32)),
         .init(id: "midnight", name: "Midnight Stars", pattern: 5, base: Paint(0.12, 0.17, 0.28), accent: Paint(0.89, 0.78, 0.53)),
         .init(id: "starlight", name: "Soft Starlight", pattern: 5, base: Paint(0.96, 0.93, 0.88), accent: Paint(0.63, 0.51, 0.32))
-    ] + additional
+    ] + journals + additional
     static let additional: [WallpaperDesign] = [
         .init(id: "everyday-daisy-meadow", name: "Daisy Meadow", pattern: 6, base: Paint(0.9529, 0.9451, 0.8745), accent: Paint(0.3961, 0.5137, 0.3882), collection: "Everyday", motifs: ["daisy", "leaf"], arrangement: 0),
         .init(id: "everyday-wildflower-sprigs", name: "Wildflower Sprigs", pattern: 6, base: Paint(0.9686, 0.9137, 0.8980), accent: Paint(0.7098, 0.4627, 0.4980), collection: "Everyday", motifs: ["flower", "stem"], arrangement: 0),
@@ -517,6 +534,47 @@ extension WallpaperDesignView {
 }
 
 extension WallpaperDesignView {
+    private func drawJournalBorder(_ c: GraphicsContext, size: CGSize, border: WallpaperDesign.Border) {
+        // Deterministic flecks keep previews, saved projects and exports aligned.
+        var seed: UInt64 = 2026
+        func sample() -> CGFloat {
+            seed = seed &* 6364136223846793005 &+ 1
+            return CGFloat(seed >> 40) / 16777216
+        }
+        let unit = min(size.width, size.height)
+        for tier in 1...3 {
+            var dust = Path()
+            for _ in 0..<(600 / tier) {
+                let d = unit * CGFloat(tier) * 0.0008
+                dust.addEllipse(in: CGRect(x: sample() * size.width, y: sample() * size.height, width: d, height: d))
+            }
+            c.fill(dust, with: .color(accent.opacity(0.085 * Double(tier))))
+        }
+        var symbol = c.resolve(Image(systemName: border.symbol))
+        let aspect = symbol.size.height / max(1, symbol.size.width)
+        func stamp(_ x: CGFloat, _ y: CGFloat) {
+            let radius = unit * (0.016 + 0.015 * sample())
+            var context = c
+            context.translateBy(x: x * size.width, y: y * size.height)
+            context.rotate(by: .radians(sample() - 0.5))
+            let width = radius / max(1, aspect)
+            let height = width * aspect
+            symbol.shading = .linearGradient(Gradient(colors: [accent, .white, accent, accent.opacity(0.65)]),
+                startPoint: CGPoint(x: -width, y: -height), endPoint: CGPoint(x: width, y: height))
+            context.draw(symbol, in: CGRect(x: -width, y: -height, width: width * 2, height: height * 2))
+        }
+        for index in 0..<7 {
+            let x = (CGFloat(index) + 0.5) / 7
+            stamp(x, 0.019 + sample() * 0.033)
+            stamp(1 - x, 0.944 + sample() * 0.036)
+        }
+        for index in 0..<8 {
+            let y = CGFloat(index) * 0.108
+            stamp(0.022 + sample() * 0.043, 0.115 + y)
+            stamp(0.934 + sample() * 0.047, 0.155 + y)
+        }
+    }
+
     /// Repeat geometry for designs whose names describe a material or a connected pattern.
     private func drawSpecialPattern(context c: GraphicsContext, size: CGSize) -> Bool {
         let u = size.width / 5
@@ -524,6 +582,10 @@ extension WallpaperDesignView {
         func line(_ points: [CGPoint], _ width: CGFloat, _ opacity: Double) {
             var p=Path();p.addLines(points)
             c.stroke(p,with:.color(accent.opacity(opacity)),style:StrokeStyle(lineWidth:width,lineCap:.round,lineJoin:.round))
+        }
+        if let border = design.border {
+            drawJournalBorder(c, size: size, border: border)
+            return true
         }
         switch design.id {
         case "blue-linen":

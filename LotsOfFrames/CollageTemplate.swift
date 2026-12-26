@@ -11,7 +11,7 @@ struct TemplateSlot: Equatable {
     var accentColor: Paint?
     var borderWidth: Double?
 }
-enum TemplateCollection: String, CaseIterable { case decorative = "Decorative", scrapbook = "Scrapbook", clean = "Clean grids", wallpaper = "iPhone wallpaper", custom = "My templates" }
+enum TemplateCollection: String, CaseIterable { case decorative = "Decorative", scrapbook = "Scrapbook", clean = "Clean grids", monthly = "A Year in Photos", wallpaper = "iPhone wallpaper", custom = "My templates" }
 struct TemplateCaption {
     let text: String
     let x: Double
@@ -19,6 +19,8 @@ struct TemplateCaption {
     let width: Double
     var fontSize: Double = 48
     var paper: Paint?
+    var typeface: Typeface = .modern
+    var color: Paint = .ink
 }
 struct CollageTemplate: Identifiable {
     let id: String
@@ -30,6 +32,8 @@ struct CollageTemplate: Identifiable {
     var collection = TemplateCollection.decorative
     var captions: [TemplateCaption] = []
     var texture: PaperTexture?
+    var design: WallpaperDesign?
+    var emptyFrameColor: Paint?
     var savedLayout: Collage?
     func makeCollage(photos: [Data] = [], wallpaper: WallpaperSize? = nil) -> Collage {
         if var result = savedLayout {
@@ -47,9 +51,16 @@ struct CollageTemplate: Identifiable {
         }
         var result = Collage()
         result.templateID = id; result.format = format; result.backdrop = .color; result.primary = background; result.paperTexture = texture
+        if let design {
+            result.backdrop = .designs
+            result.wallpaperDesign = design.id
+            result.primary = design.base
+            result.secondary = design.accent
+        }
         if format == .wallpaper { result.wallpaper = wallpaper ?? WallpaperSize(width: 1290, height: 2796) }
         result.layers = slots.enumerated().map { index, slot in
             var layer = CollageLayer(photo: index < photos.count ? photos[index] : nil)
+            layer.emptyFrameColor = emptyFrameColor
             layer.templateSlot = true; layer.x = slot.x; layer.y = slot.y
             layer.width = slot.width; layer.angle = slot.angle
             layer.border = slot.borderWidth ?? min(22, slot.width * 65);
@@ -61,7 +72,7 @@ struct CollageTemplate: Identifiable {
         for caption in captions {
             var layer = CollageLayer()
             layer.text = caption.text; layer.x = caption.x; layer.y = caption.y; layer.width = caption.width
-            layer.fontSize = caption.fontSize; layer.textColor = .ink; layer.typeface = .modern; layer.captionPaper = caption.paper
+            layer.fontSize = caption.fontSize; layer.textColor = caption.color; layer.typeface = caption.typeface; layer.captionPaper = caption.paper
             result.layers.append(layer)
         }
         result.convertToFreeform()
@@ -102,7 +113,7 @@ struct CollageTemplate: Identifiable {
             Self(id:"celebration",name:"Celebration",format:.portrait,slots:[s(0.5,0.24,0.62,0.28,.ornate),s(0.25,0.55,0.28,0.20,.looped),s(0.75,0.55,0.28,0.20,.looped),s(0.20,0.82,0.20,0.16,.beadedOval),s(0.50,0.82,0.20,0.16,.beadedOval),s(0.80,0.82,0.20,0.16,.beadedOval)],background:cream,ink:forest)
         ]
     }()
-    static let all: [Self] = decorative + scrapbook + photoPiles + cleanGrids + wallpapers
+    static let all: [Self] = decorative + scrapbook + photoPiles + cleanGrids + monthly + wallpapers
 }
 
 struct TemplateGallery: View {
@@ -122,15 +133,20 @@ struct TemplateGallery: View {
         favoriteIDs = values.sorted().joined(separator: "|")
     }
     private var filtered: [CollageTemplate] {
-        templates.filter { (collection == nil || $0.collection == collection) && (!favoritesOnly || favorites.contains($0.id)) && (search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) || $0.collection.rawValue.localizedCaseInsensitiveContains(search)) }
+        templates.filter { (collection == nil || $0.collection == collection) && (!favoritesOnly || favorites.contains($0.id)) && (search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) || $0.collection.rawValue.localizedCaseInsensitiveContains(search) || ($0.collection == .monthly && "monthly".localizedCaseInsensitiveContains(search))) }
     }
     @State private var deleting: CollageTemplate?
     private var templates: [CollageTemplate] { CollageTemplate.all + customTemplates.map(\.template) }
-    @State private var pending: CollageTemplate?
+    private struct LayoutPreview: Identifiable {
+        let template: CollageTemplate
+        let collage: Collage
+        var buildingGrid = false
+        var id: String { template.id }
+    }
+    @State private var pending: LayoutPreview?
     @State private var collection: TemplateCollection?
     var current: Collage?
     var canCopy = false
-    @State private var result = Collage()
     /// Size used for iPhone wallpaper templates, both in previews and when applied.
     var wallpaper: WallpaperSize = .thisDevice
     var targetFormat: CanvasFormat? = nil
@@ -139,7 +155,25 @@ struct TemplateGallery: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 Text("Find your starting point").font(.title.bold())
-                Text("Preview a layout, fill its frames, then make it your own.").font(.subheadline).foregroundStyle(.secondary)
+                Button {
+                    let count = current.map { $0.photoCount > 0 ? $0.photoCount : 6 } ?? 6
+                    let size = current?.wallpaper ?? wallpaperSize
+                    let grid = CollageTemplate.automaticGrid(count: count, format: current?.format ?? targetFormat ?? .portrait,
+                                                             wallpaper: size)
+                    var draft = current ?? grid.makeCollage(wallpaper: size)
+                    if current != nil { draft.applyLayout(grid, wallpaper: size) }
+                    pending = LayoutPreview(template: grid, collage: draft, buildingGrid: true)
+                } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: "square.grid.3x3.fill").font(.title2)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Build a grid").font(.headline)
+                            Text("Choose how many photos to fit").font(.subheadline).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                    }.padding(12).background(Color.accentColor.opacity(0.09), in: RoundedRectangle(cornerRadius: 14))
+                }.accessibilityIdentifier("buildGrid")
                 HStack {
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                     TextField("Search templates", text: $search).accessibilityIdentifier("templateSearch")
@@ -166,11 +200,10 @@ struct TemplateGallery: View {
                         Button {
                             if var draft = current {
                                 draft.applyLayout(template, wallpaper: wallpaperSize)
-                                result = draft
+                                pending = LayoutPreview(template: template, collage: draft)
                             } else {
-                                result = previewCollage(template)
+                                pending = LayoutPreview(template: template, collage: previewCollage(template))
                             }
-                            pending = template
                         } label: {
                             VStack(alignment: .leading, spacing: 8) {
                                 CanvasView(collage: .constant(previewCollage(template)), selected: .constant(nil), editing: false)
@@ -206,35 +239,9 @@ struct TemplateGallery: View {
         .confirmationDialog("Delete saved template?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible) {
             Button("Delete template", role: .destructive) { if let deleting { deleteCustom(deleting.id) }; deleting = nil }
         } message: { Text("Your current collage will stay unchanged.") }
-        .sheet(item: $pending) { template in
-            NavigationStack {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 22) {
-                        CanvasView(collage: .constant(result), selected: .constant(nil), editing: false)
-                            .aspectRatio(result.canvasRatio, contentMode: .fit)
-                            .frame(maxHeight: 300).frame(maxWidth: .infinity)
-                            .background(StudioDesign.workspace, in: RoundedRectangle(cornerRadius: 18))
-                        Text(template.name).font(.title.bold())
-                        Text("\(counted(template.slots.count, "photo frame")) · Every item is editable").foregroundStyle(.secondary)
-                        if let current, current.hasDesign || (canCopy && current.backdrop == .gradient) {
-                            Text(result.layoutSummary(replacing: current, frames: template.slots.count))
-                            if canCopy {
-                                Button("Apply to a copy") { pending = nil; apply(template, result, true) }.buttonStyle(StudioPrimaryButton())
-                            }
-                            Button("Replace layout") { pending = nil; apply(template, result, false) }
-                                .frame(maxWidth: .infinity, minHeight: 44)
-                            Text(canCopy ? "A copy keeps your original project intact. You can undo a replacement." : "You can undo this change.").font(.footnote)
-                        } else {
-                            Text("Choose a photo in each frame or use Add to fill several at once.").foregroundStyle(.secondary)
-                            Button("Use template") {
-                                pending = nil
-                                apply(template, result, false)
-                            }.buttonStyle(StudioPrimaryButton())
-                        }
-                    }.padding(24).frame(maxWidth: 650).frame(maxWidth: .infinity)
-                }.navigationTitle("Preview layout").navigationBarTitleDisplayMode(.inline)
-                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { pending = nil } } }
-            }.presentationDetents([.large])
+        .sheet(item: $pending) { preview in
+            TemplatePreviewSheet(template: preview.template, result: preview.collage, buildingGrid: preview.buildingGrid, current: current,
+                                 canCopy: canCopy, apply: apply, cancel: { pending = nil })
         }
     }
     private func previewCollage(_ template: CollageTemplate) -> Collage {
@@ -250,6 +257,92 @@ struct TemplateGallery: View {
         }.accessibilityIdentifier("collection-" + title)
     }
 
+}
+
+private struct TemplatePreviewSheet: View {
+    @State var template: CollageTemplate
+    @State var result: Collage
+    let buildingGrid: Bool
+    @State private var year = Calendar(identifier: .gregorian).component(.year, from: Date())
+    let current: Collage?
+    let canCopy: Bool
+    let apply: (CollageTemplate, Collage, Bool) -> Void
+    let cancel: () -> Void
+
+    private var gridControls: some View {
+        let minimum = max(1, current?.photoCount ?? 0)
+        let maximum = max(100, minimum)
+        let count = Binding<Int>(get: { template.slots.count }, set: { value in
+            let size = result.wallpaper ?? WallpaperSize()
+            let grid = CollageTemplate.automaticGrid(count: value, format: result.format, wallpaper: size)
+            template = grid
+            var draft = current ?? grid.makeCollage(wallpaper: size)
+            if current != nil { draft.applyLayout(grid, wallpaper: size) }
+            // The photo order is stable, so slider changes can reuse the decoded images.
+            for index in 0..<min(result.layers.count, draft.layers.count) {
+                draft.layers[index].id = result.layers[index].id
+            }
+            result = draft
+        })
+        return VStack(alignment: .leading, spacing: 12) {
+            Stepper(counted(count.wrappedValue, "photo"), value: count, in: minimum...maximum)
+                .font(.title2.bold())
+            if minimum < maximum {
+                Slider(value: Binding(get: { Double(count.wrappedValue) }, set: { count.wrappedValue = Int($0) }),
+                       in: Double(minimum)...Double(maximum), step: 1)
+                    .accessibilityLabel("Number of photos")
+            }
+            if minimum > 1 {
+                Text("The grid includes all \(minimum) photos in this project.").font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    CanvasView(collage: .constant(result), selected: .constant(nil), editing: false)
+                        .aspectRatio(result.canvasRatio, contentMode: .fit)
+                        .frame(maxHeight: 300).frame(maxWidth: .infinity)
+                        .background(StudioDesign.workspace, in: RoundedRectangle(cornerRadius: 18))
+                    if buildingGrid {
+                        gridControls
+                    } else {
+                        Text(template.name).font(.title.bold())
+                        Text("\(counted(template.slots.count, "photo frame")) · Every item is editable").foregroundStyle(.secondary)
+                    }
+                    if template.collection == .monthly {
+                        Stepper("Year   \(String(year))", value: $year, in: 1...9999)
+                            .font(.headline)
+                            .onChange(of: year) { _, value in
+                                guard let title = result.layers.firstIndex(where: \.isText) else { return }
+                                result.layers[title].text = CollageTemplate.monthlyTitle(year: value, format: template.format)
+                            }
+                    }
+                    JournalBorderPicker(collage: $result)
+                    if let current, current.hasDesign || (canCopy && current.backdrop == .gradient) {
+                        Text(result.layoutSummary(replacing: current, frames: template.slots.count))
+                        if canCopy {
+                            Button("Apply to a copy") { cancel(); apply(template, result, true) }.buttonStyle(StudioPrimaryButton())
+                        }
+                        Button("Replace layout") { cancel(); apply(template, result, false) }
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                        Text(canCopy ? "A copy keeps your original project intact. You can undo a replacement." : "You can undo this change.").font(.footnote)
+                    } else {
+                        Text(template.collection == .monthly
+                             ? "Tap a month’s frame or use Add to fill January through December in order."
+                             : "Choose a photo in each frame or use Add to fill several at once.").foregroundStyle(.secondary)
+                        Button(buildingGrid ? "Use grid" : "Use template") {
+                            cancel()
+                            apply(template, result, false)
+                        }.buttonStyle(StudioPrimaryButton())
+                    }
+                }.padding(24).frame(maxWidth: 650).frame(maxWidth: .infinity)
+            }.navigationTitle(buildingGrid ? "Build a grid" : "Preview layout").navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { cancel() } } }
+        }.presentationDetents([.large])
+    }
 }
 
 /// Gallery previews are built once per template and size instead of on every redraw.

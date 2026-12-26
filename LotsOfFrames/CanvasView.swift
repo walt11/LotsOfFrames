@@ -59,19 +59,26 @@ struct CanvasView: View {
                     .opacity(focusedLayer == nil || focusedLayer == layer.id ? 1 : 0.22)
                     .overlay {
                         if editing, layer.isPhoto, layer.photo == nil, let choosePhoto {
-                        Button { choosePhoto(layer.id) } label: {
-                            ViewThatFits(in: .horizontal) {
-                                Label("Choose photo", systemImage: "photo.badge.plus")
-                                Image(systemName: "photo.badge.plus")
+                            Button { choosePhoto(layer.id) } label: {
+                                if layer.emptyFrameColor != nil {
+                                    Image(systemName: "photo.badge.plus")
+                                        .font(.system(size: 17, weight: .medium))
+                                        .foregroundStyle(.white.opacity(0.85))
+                                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                                } else {
+                                    ViewThatFits(in: .horizontal) {
+                                        Label("Choose photo", systemImage: "photo.badge.plus")
+                                        Image(systemName: "photo.badge.plus")
+                                    }
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .padding(.horizontal, 8).frame(minHeight: 44)
+                                    .foregroundStyle(.white)
+                                    .background(StudioDesign.accent, in: Capsule())
+                                }
                             }
-                            .font(.system(size: 12, weight: .semibold))
-                            .padding(.horizontal, 8).frame(minHeight: 44)
-                            .foregroundStyle(.white)
-                            .background(StudioDesign.accent, in: Capsule())
-                        }
-                        .buttonStyle(.plain)
-                        .frame(maxWidth: max(32, size.width * layer.width * 0.85))
-                        .accessibilityLabel("Choose photo for empty frame")
+                            .buttonStyle(.plain)
+                            .frame(maxWidth: max(44, size.width * layer.width * 0.85))
+                            .accessibilityLabel("Choose photo for empty frame")
                         }
                     }
                     .position(x: size.width * layer.x, y: size.height * layer.y)
@@ -267,7 +274,9 @@ struct LayerView: View {
             .frame(width: 44, height: 44).contentShape(Rectangle())
     }
     @ViewBuilder private var content: some View {
-        if layer.isPhoto {
+        if layer.isPhoto, layer.photo == nil, let color = layer.emptyFrameColor, let ratio = layer.crop?.fixedRatio, ratio > 0 {
+            color.color.frame(width: canvas.width * layer.width, height: canvas.width * layer.width / ratio)
+        } else if layer.isPhoto {
             PhotoSurface(data: layer.photo, key: layer.id.uuidString, pixels: exporting ? layer.renderPixels(canvasWidth: canvas.width) : 1200, asynchronous: editing) { image in
                 FramedPhoto(image: image, layer: layer, width: canvas.width * layer.width, unit: unit)
             }

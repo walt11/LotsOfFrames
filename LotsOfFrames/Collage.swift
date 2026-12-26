@@ -115,6 +115,7 @@ struct CollageLayer: Identifiable, Codable, Equatable {
     var captionPaper: Paint?
     var templateSlot: Bool?
     var photoPlaceholder: Bool?
+    var emptyFrameColor: Paint?
     var object: CollageObject?
     var objectOpacity: Double?
     var objectStretch: Double?
@@ -278,7 +279,11 @@ struct WallpaperSize: Codable, Equatable {
     var ratio: CGFloat { size.width / size.height }
     @MainActor static var thisDevice: WallpaperSize {
         let pixels = UIScreen.main.nativeBounds.size
+        #if targetEnvironment(macCatalyst)
+        return WallpaperSize(width: Int(pixels.width), height: Int(pixels.height)).clamped
+        #else
         return WallpaperSize(width: Int(min(pixels.width, pixels.height)), height: Int(max(pixels.width, pixels.height)))
+        #endif
     }
 }
 enum CropShape: String, Codable, CaseIterable {

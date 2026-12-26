@@ -56,10 +56,14 @@ struct EditorView: View {
         NavigationStack {
             VStack(spacing: 0) {
                 if !fullScreenCanvas { header }
+                #if targetEnvironment(macCatalyst)
+                desktopWorkspace
+                #else
                 workspace
                 if fullScreenCanvas {
                     if studio.selected != nil { selectionControls.padding(.horizontal, 20).padding(.vertical, 8).background(.white) }
                 } else { controls }
+                #endif
             }
             .disabled(copying)
             .overlay { if copying { ProgressView("Creating copy…").padding().background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12)) } }
@@ -122,7 +126,12 @@ struct EditorView: View {
                     if let saveToPhotos = emptyFrameExport { export(saveToPhotos: saveToPhotos, skipEmptyFrames: true) }
                     emptyFrameExport = nil
                 }
-                Button("Cancel", role: .cancel) { emptyFrameExport = nil }
+                Button("Cancel", role: .cancel) {
+                    emptyFrameExport = nil
+                    #if targetEnvironment(macCatalyst)
+                    toFinder = false
+                    #endif
+                }
             } message: { Text("Empty frames are left out of the exported image. Your project keeps them so you can fill them later.") }
             .alert("LotsOfFrames", isPresented: Binding(get: { studio.message != nil }, set: { if !$0 { studio.message = nil } })) {
                 Button("OK") { studio.message = nil }
@@ -154,6 +163,130 @@ struct EditorView: View {
             }
         }
     }
+    #if targetEnvironment(macCatalyst)
+    @State private var choosingFiles = false
+    @State private var saveImage = false
+    @State private var toFinder = false
+    @State private var fileImage: DesktopImage?
+    @State private var dropTarget = false
+
+    private var desktopWorkspace: some View {
+        HStack(spacing: 0) {
+            if !fullScreenCanvas {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        Text("Add to canvas").font(.headline)
+                        Button { choosingFiles = true } label: { Label("Import files…", systemImage: "folder") }
+                            .keyboardShortcut("i")
+                        PhotosPicker(selection: $photoItems, maxSelectionCount: nil, selectionBehavior: .ordered, matching: .images) {
+                            Label(photoAction, systemImage: "photo.on.rectangle")
+                        }
+                        Button { pendingText = CollageLayer(text: "") } label: { Label("Text", systemImage: "textformat") }
+                            .keyboardShortcut("t", modifiers: [.command, .shift])
+                        Button { sheet = .objects } label: { Label("Stickers", systemImage: "sparkles") }
+                        Divider()
+                        Text("Design").font(.headline)
+                        Button { sheet = .templates } label: { Label("Templates", systemImage: "square.grid.2x2") }
+                            .keyboardShortcut("l", modifiers: [.command, .shift])
+                        Button { sheet = .background } label: { Label("Backgrounds", systemImage: "rectangle.fill") }
+                        Button { sheet = .canvas } label: { Label("Canvas size", systemImage: "aspectratio") }
+                        Divider()
+                        Text("Drop images from Finder onto the canvas to add them in order.")
+                            .font(.callout).foregroundStyle(.secondary)
+                        if importing || exporting { ProgressView(importing ? "Importing…" : "Exporting…") }
+                    }.buttonStyle(.plain).labelStyle(.titleAndIcon).padding(20)
+                }.frame(width: 208).background(.white)
+                Divider()
+            }
+            workspace
+                .overlay { if dropTarget { Rectangle().strokeBorder(StudioDesign.accent, lineWidth: 4) } }
+                .dropDestination(for: DesktopImage.self) { files, _ in
+                    guard !files.isEmpty, !importing else { return false }
+                    Task { await importFiles(files.map(\.data)) }
+                    return true
+                } isTargeted: { dropTarget = $0 }
+            if !fullScreenCanvas {
+                Divider()
+                VStack(alignment: .leading, spacing: 8) {
+                    if studio.selected != nil {
+                        selectionControls.padding(.horizontal, 12)
+                        Divider()
+                    }
+                    HStack {
+                        Text("Layers").font(.headline)
+                        Spacer()
+                        Button("Arrange…") { sheet = .layers }.disabled(studio.collage.layers.isEmpty)
+                    }.padding(.horizontal, 16).padding(.top, 12)
+                    if studio.collage.layers.isEmpty {
+                        ContentUnavailableView("No layers", systemImage: "square.3.layers.3d",
+                            description: Text("Import a photo or choose a template to begin."))
+                    } else {
+                        List {
+                            ForEach(studio.collage.layers.reversed()) { layer in
+                                HStack {
+                                    Button {
+                                        multipleSelection = []
+                                        studio.selected = layer.id
+                                    } label: {
+                                        HStack {
+                                            Image(systemName: layer.isPhoto ? "photo" : layer.isText ? "textformat" : "sparkles")
+                                            Text(layer.isText ? layer.text : layerName(layer)).lineLimit(1)
+                                            Spacer()
+                                        }.contentShape(Rectangle())
+                                    }
+                                    Button { studio.selected = layer.id; editingLayerID = layer.id; sheet = .selection } label: {
+                                        Image(systemName: "pencil")
+                                    }.help("Edit layer")
+                                }.buttonStyle(.plain)
+                                .listRowBackground(studio.selected == layer.id ? StudioDesign.accent.opacity(0.16) : Color.white)
+                            }
+                        }.listStyle(.plain)
+                    }
+                }.frame(width: 325).background(.white)
+            }
+        }
+        .fileImporter(isPresented: $choosingFiles, allowedContentTypes: [.image], allowsMultipleSelection: true) { result in
+            Task {
+                do {
+                    let urls = try result.get()
+                    await importFiles([], urls: urls)
+                } catch { studio.message = error.localizedDescription }
+            }
+        }
+        .fileExporter(isPresented: $saveImage, document: fileImage, contentType: exportJPEG ? .jpeg : .png,
+                      defaultFilename: projectTitle) { result in
+            if case .failure(let error) = result { studio.message = error.localizedDescription }
+            fileImage = nil
+        }
+        .background {
+            Button("Delete selected") {
+                if multipleSelection.count > 1 { deleteMultiple() } else { studio.deleteSelected() }
+            }.keyboardShortcut(.delete, modifiers: []).disabled(studio.selected == nil || sheet != nil).opacity(0)
+        }
+    }
+
+    private func importFiles(_ dropped: [Data], urls: [URL] = []) async {
+        guard !importing else { return }
+        importing = true
+        defer { importing = false }
+        var images: [Data] = []
+        for url in urls {
+            let read = url.startAccessingSecurityScopedResource()
+            defer { if read { url.stopAccessingSecurityScopedResource() } }
+            if let data = try? await Task.detached(operation: { try Data(contentsOf: url) }).value,
+               let photo = try? await ImagePipeline.load(data) { images.append(photo) }
+        }
+        for data in dropped {
+            if let photo = try? await ImagePipeline.load(data) { images.append(photo) }
+        }
+        studio.performEdit { collage in
+            for image in images { studio.selected = collage.addPhoto(image) }
+        }
+        let failures = urls.count + dropped.count - images.count
+        if failures > 0 { studio.message = "\(counted(failures, "image")) could not be opened." }
+    }
+    #endif
+
     private var header: some View {
         HStack(spacing: 12) {
             Button { Task { if await studio.saveAsync(final: true) { dismiss() } } } label: {
@@ -169,6 +302,9 @@ struct EditorView: View {
                     .padding(.horizontal, 16).frame(height: 42).foregroundStyle(.white)
                     .background(StudioDesign.accent, in: Capsule())
             }.disabled(importing || exporting).accessibilityLabel("Export collage")
+            #if targetEnvironment(macCatalyst)
+            .keyboardShortcut("e")
+            #endif
         }.padding(.horizontal, 12).padding(.vertical, 8).background(.white)
     }
     private var workspace: some View {
@@ -180,7 +316,13 @@ struct EditorView: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 2) {
                         Button { studio.undo() } label: { Image(systemName: "arrow.uturn.backward").frame(width: 44, height: 44) }.disabled(studio.undoHistory.isEmpty).accessibilityLabel("Undo")
+                        #if targetEnvironment(macCatalyst)
+                        .keyboardShortcut("z")
+                        #endif
                         Button { studio.redo() } label: { Image(systemName: "arrow.uturn.forward").frame(width: 44, height: 44) }.disabled(studio.redoHistory.isEmpty).accessibilityLabel("Redo")
+                        #if targetEnvironment(macCatalyst)
+                        .keyboardShortcut("z", modifiers: [.command, .shift])
+                        #endif
                         Divider().frame(height: 20).padding(.horizontal, 3)
                         Button { showCanvasGrid.toggle() } label: { Image(systemName: "grid").frame(width: 44, height: 44).background(showCanvasGrid ? StudioDesign.accent.opacity(0.1) : .clear, in: RoundedRectangle(cornerRadius: 10)) }
                             .accessibilityLabel(showCanvasGrid ? "Hide grid lines" : "Show grid lines").accessibilityValue(showCanvasGrid ? "On" : "Off")
@@ -211,7 +353,7 @@ struct EditorView: View {
                     .shadow(color: .black.opacity(0.08), radius: 16, y: 5)
                     .contextMenu { Button("Select objects…", systemImage: "square.stack.3d.up") { multipleSelection = []; sheet = .layers } }
                 Spacer(minLength: 0)
-                Text(studio.collage.layers.isEmpty ? "" : studio.selected == nil ? "Tap an item to select · Double-tap to edit" : "Drag to move · Resize at bottom right")
+                Text(studio.collage.layers.isEmpty ? "" : studio.selected == nil ? (ProcessInfo.processInfo.isMacCatalystApp ? "Click to select · Double-click to edit" : "Tap an item to select · Double-tap to edit") : "Drag to move · Resize at bottom right")
                     .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
                     .frame(maxWidth: availableWidth)
             }.padding(.vertical, 10).frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -310,6 +452,11 @@ struct EditorView: View {
                         Label(photoAction, systemImage: "photo.badge.plus").frame(maxWidth: .infinity, minHeight: 44)
                     }.buttonStyle(.bordered)
                 }
+                #if targetEnvironment(macCatalyst)
+                Button { sheet = nil; toFinder = true; export(saveToPhotos: false) } label: {
+                    Label("Save image as…", systemImage: "folder").frame(maxWidth: .infinity, minHeight: 44)
+                }.buttonStyle(.borderedProminent).disabled(exporting)
+                #endif
                 Button { sheet = nil; export(saveToPhotos: true) } label: { Label("Save to Photos", systemImage: "square.and.arrow.down") }.buttonStyle(StudioPrimaryButton()).disabled(exporting)
                 Button { sheet = nil; export(saveToPhotos: false) } label: { Label("Share image", systemImage: "square.and.arrow.up").frame(maxWidth: .infinity).padding(14) }.disabled(exporting)
                 if studio.collage.format == .wallpaper { NavigationLink("Wallpaper alignment tips") { WallpaperSetupHelp().navigationTitle("Wallpaper alignment") } }
@@ -512,6 +659,10 @@ struct EditorView: View {
     }
     @MainActor private func export(saveToPhotos: Bool, skipEmptyFrames: Bool = false) {
         if !skipEmptyFrames && studio.collage.emptySlots > 0 { emptyFrameExport = saveToPhotos; return }
+        #if targetEnvironment(macCatalyst)
+        let saveFile = toFinder
+        toFinder = false
+        #endif
         exporting = true
         let snapshot = skipEmptyFrames ? studio.collage.withoutEmptyFrames : studio.collage
         let jpeg = exportJPEG
@@ -539,6 +690,13 @@ struct EditorView: View {
                     }
                     studio.message = snapshot.format == .wallpaper ? "Wallpaper saved at \(Int(snapshot.exportSize.width)) × \(Int(snapshot.exportSize.height)) pixels. In iOS Wallpaper settings, pinch closed to zoom out and avoid moving the image. Turn off Blur for the Home Screen. See New project → Wallpaper alignment tips." : "Your collage was saved to Photos."
                 } else {
+                    #if targetEnvironment(macCatalyst)
+                    if saveFile {
+                        fileImage = DesktopImage(data: data)
+                        saveImage = true
+                        return
+                    }
+                    #endif
                     removeExportedFiles()
                     let url = FileManager.default.temporaryDirectory.appending(path: "LotsOfFrames-\(UUID().uuidString.prefix(8)).\(jpeg ? "jpg" : "png")")
                     try await Task.detached { try data.write(to: url, options: .atomic) }.value

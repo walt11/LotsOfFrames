@@ -41,12 +41,21 @@ struct ProjectsView: View {
                             Button("Import backup", systemImage: "square.and.arrow.down") { importingBackup = true }
                             Button("Recently Deleted", systemImage: "trash") { recovering = true }
                             Toggle("Sort by name", isOn: $sortByName)
+                            #if targetEnvironment(macCatalyst)
+                            if DesktopDelegate.updatesAvailable {
+                                Divider()
+                                Button("Check for Updates…", systemImage: "arrow.down.circle") { DesktopDelegate.checkForUpdates() }
+                            }
+                            #endif
                         } label: { Image(systemName: "ellipsis").font(.title3).frame(width: 44, height: 44).background(.white, in: Circle()) }
                         .accessibilityLabel("Project library options")
                     }
                     Button { name = ""; templates = false; canvasFormat = .portrait; wallpaperSize = .thisDevice; creating = true } label: {
                         Label("New project", systemImage: "plus")
                     }.buttonStyle(StudioPrimaryButton())
+                    #if targetEnvironment(macCatalyst)
+                    .frame(maxWidth: 240).keyboardShortcut("n")
+                    #endif
                     if !projects.isEmpty {
                         StudioSearch(prompt: "Search projects", text: $search)
                         HStack {
@@ -74,7 +83,7 @@ struct ProjectsView: View {
                     } else if visibleProjects.isEmpty && !loading {
                         ContentUnavailableView.search(text: search)
                     }
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 155), spacing: 16)], spacing: 20) {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: ProcessInfo.processInfo.isMacCatalystApp ? 215 : 155), spacing: 16)], spacing: 20) {
                         ForEach(visibleProjects) { project in
                             VStack(alignment: .leading, spacing: 0) {
                                 Button {
@@ -129,7 +138,14 @@ struct ProjectsView: View {
                 }
             }
             .onChange(of: recovering) { _, open in if open { recentlyRemoved = [] } }
-            .onAppear { reload() }
+            .onAppear {
+                #if targetEnvironment(macCatalyst)
+                for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
+                    scene.sizeRestrictions?.minimumSize = CGSize(width: 1040, height: 680)
+                }
+                #endif
+                reload()
+            }
             .sheet(isPresented: $recovering, onDismiss: { reload() }) { RecoveryView() }
             .sheet(item: $backupShare, onDismiss: {
                 if let backupURL { try? FileManager.default.removeItem(at: backupURL) }; backupURL = nil

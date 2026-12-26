@@ -49,7 +49,7 @@ struct BackgroundStudio: View {
     @State private var collection = "Everyday"
     @State private var search = ""
     private var designs: [WallpaperDesign] {
-        WallpaperDesign.all.filter { (search.isEmpty ? $0.collection == collection : $0.name.localizedCaseInsensitiveContains(search) || $0.collection.localizedCaseInsensitiveContains(search)) }
+        WallpaperDesign.all.filter { (search.isEmpty ? $0.collection == collection : $0.name.localizedCaseInsensitiveContains(search) || $0.collection.localizedCaseInsensitiveContains(search) || $0.border?.label.localizedCaseInsensitiveContains(search) == true) }
     }
     private var crop: Binding<PhotoCrop> {
         Binding(get: { var value = collage.backgroundCrop ?? PhotoCrop(); value.fixedRatio = collage.canvasRatio; return value }, set: { collage.backgroundCrop = $0 })
@@ -81,7 +81,8 @@ struct BackgroundStudio: View {
     }
     private var designBrowser: some View {
         VStack(alignment: .leading, spacing: 18) {
-            StudioSearch(prompt: "Search 97 wallpapers", text: $search)
+            JournalBorderPicker(collage: $collage)
+            StudioSearch(prompt: "Search \(WallpaperDesign.all.count) wallpapers", text: $search)
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
                     ForEach(WallpaperDesign.collections, id: \.self) { item in
@@ -111,7 +112,11 @@ struct BackgroundStudio: View {
                 ForEach(designs) { design in
                     let selected = WallpaperDesign.find(collage.wallpaperDesign).id == design.id
                     Button {
-                        collage.wallpaperDesign = design.id; collage.primary = design.base; collage.secondary = design.accent
+                        if design.border == nil || WallpaperDesign.find(collage.wallpaperDesign).border == nil {
+                            collage.primary = design.base
+                            collage.secondary = design.accent
+                        }
+                        collage.wallpaperDesign = design.id
                     } label: {
                         VStack(alignment: .leading, spacing: 8) {
                             WallpaperDesignView(design: design, base: selected ? collage.primary.color : design.base.color, accent: selected ? collage.secondary.color : design.accent.color)
@@ -162,6 +167,41 @@ struct BackgroundStudio: View {
                 PhotoCropEditor(image: image, crop: crop).controls
             } else {
                 ContentUnavailableView("Your photo, edge to edge", systemImage: "photo", description: Text("Choose a photo to fill the background, then crop it to fit your canvas."))
+            }
+        }
+    }
+}
+
+struct JournalBorderPicker: View {
+    @Binding var collage: Collage
+
+    var body: some View {
+        if collage.backdrop == .designs, WallpaperDesign.find(collage.wallpaperDesign).border != nil {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Background pattern").font(.headline)
+                HStack(spacing: 4) {
+                    ForEach(WallpaperDesign.journals) { design in
+                        if let border = design.border {
+                            let selected = collage.wallpaperDesign == design.id
+                            Button {
+                                collage.wallpaperDesign = design.id
+                            } label: {
+                                VStack(spacing: 6) {
+                                    Image(systemName: border.symbol).font(.title3)
+                                    Text(border.label).font(.caption).lineLimit(1).minimumScaleFactor(0.7)
+                                }
+                                .frame(maxWidth: .infinity, minHeight: 60)
+                                .foregroundStyle(selected ? Color.white : Color.primary)
+                                .background(selected ? StudioDesign.accent : Color(.secondarySystemBackground),
+                                            in: RoundedRectangle(cornerRadius: 12))
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(border.label)
+                            .accessibilityAddTraits(selected ? .isSelected : [])
+                            .accessibilityIdentifier("pattern-" + border.label)
+                        }
+                    }
+                }
             }
         }
     }

@@ -2,6 +2,43 @@ import XCTest
 import SwiftUI
 @testable import LotsOfFrames
 
+// Compare decoded pixels rather than platform-specific PNG metadata.
+private extension UIImage {
+    func renderedPixels() -> Data? {
+        guard let image = cgImage else { return nil }
+        let count = image.width * image.height * 4
+        guard let context = CGContext(data: nil, width: image.width, height: image.height,
+                                      bitsPerComponent: 8, bytesPerRow: image.width * 4,
+                                      space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+              let data = context.data else { return nil }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        return Data(bytes: data, count: count)
+    }
+}
+
+private func assertSameRendering(_ first: Data, _ second: Data, _ name: String = "",
+                                 file: StaticString = #filePath, line: UInt = #line) {
+    guard first != second else { return }
+    XCTAssertEqual(first.count, second.count, name, file: file, line: line)
+    #if targetEnvironment(macCatalyst)
+    // Core Graphics can dither gradients differently on consecutive Mac draws.
+    // Each draw can round up or down by one level. Reject larger differences
+    // and any sustained shift over the whole image.
+    var largestDelta = 0
+    var total = 0
+    for (a, b) in zip(first, second) {
+        let difference = abs(Int(a) - Int(b))
+        largestDelta = max(largestDelta, difference)
+        total += difference
+    }
+    XCTAssertLessThanOrEqual(largestDelta, 2, name, file: file, line: line)
+    XCTAssertLessThan(total, first.count / 2, name, file: file, line: line)
+    #else
+    XCTAssertEqual(first, second, name, file: file, line: line)
+    #endif
+}
+
 final class LotsOfFramesTests: XCTestCase {
     @MainActor func testLayoutCopyKeepsOriginalAndUsesIndependentHistory() async throws {
         let original = CollageProject(name: UUID().uuidString, collage: Collage())
@@ -65,8 +102,8 @@ final class LotsOfFramesTests: XCTestCase {
 
     @MainActor
     func testBuiltInWallpapersPersistAndRender() throws {
-        XCTAssertEqual(Set(WallpaperDesign.all.map(\.id)).count, 97)
-        let expected = [42, 10, 10, 10, 10, 5, 5, 5]
+        XCTAssertEqual(Set(WallpaperDesign.all.map(\.id)).count, 102)
+        let expected = [47, 10, 10, 10, 10, 5, 5, 5]
         for (collection, count) in zip(WallpaperDesign.collections, expected) {
             XCTAssertEqual(WallpaperDesign.all.filter { $0.collection == collection }.count, count, collection)
         }
@@ -100,7 +137,7 @@ final class LotsOfFramesTests: XCTestCase {
                 let recolored = ImageRenderer(content: WallpaperDesignView(design: design, base: design.base.color, accent: .purple).frame(width: size.width, height: size.height))
                 let image = try XCTUnwrap(original.uiImage, design.name)
                 XCTAssertEqual(image.size, size, design.name)
-                XCTAssertNotEqual(try XCTUnwrap(image.pngData()), try XCTUnwrap(recolored.uiImage?.pngData()), design.name)
+                XCTAssertNotEqual(try XCTUnwrap(image.renderedPixels()), try XCTUnwrap(recolored.uiImage?.renderedPixels()), design.name)
             }
         }
     }
@@ -130,11 +167,11 @@ final class LotsOfFramesTests: XCTestCase {
         let original = collage
         func render(focus: UUID?) throws -> Data {
             let renderer = ImageRenderer(content: CanvasView(collage: .constant(collage), selected: .constant(nil), editing: false, focusedLayer: focus).frame(width: 200, height: 250))
-            return try XCTUnwrap(renderer.uiImage?.pngData())
+            return try XCTUnwrap(renderer.uiImage?.renderedPixels())
         }
         let normal = try render(focus: nil)
         XCTAssertNotEqual(normal, try render(focus: id))
-        XCTAssertEqual(normal, try render(focus: nil))
+        assertSameRendering(normal, try render(focus: nil))
         XCTAssertEqual(collage, original)
     }
     func testResizeAllowsTemplateFramesAndPreservesTextFontSize() {
@@ -240,7 +277,7 @@ final class LotsOfFramesTests: XCTestCase {
             var collage = template.makeCollage(photos: Array(repeating: photo, count: max(1, template.slots.count - 1)))
             let original = collage
             let before = ImageRenderer(content: CanvasView(collage: .constant(collage), selected: .constant(nil), editing: false).frame(width: 300, height: 300 / collage.canvasRatio))
-            let beforeData = try XCTUnwrap(before.uiImage?.pngData())
+            let beforeData = try XCTUnwrap(before.uiImage?.renderedPixels())
             collage.convertToFreeform()
             XCTAssertEqual(collage.layers.count, original.layers.count, template.name)
             XCTAssertEqual(collage.photoCount, original.photoCount, template.name)
@@ -253,7 +290,7 @@ final class LotsOfFramesTests: XCTestCase {
                 XCTAssertEqual(layer, expected, template.name)
             }
             let after = ImageRenderer(content: CanvasView(collage: .constant(collage), selected: .constant(nil), editing: false).frame(width: 300, height: 300 / collage.canvasRatio))
-            XCTAssertEqual(beforeData, try XCTUnwrap(after.uiImage?.pngData()), template.name)
+            assertSameRendering(beforeData, try XCTUnwrap(after.uiImage?.renderedPixels()), template.name)
             let restored = try JSONDecoder().decode(Collage.self, from: JSONEncoder().encode(collage))
             XCTAssertEqual(restored, collage)
             if collage.emptySlots > 0 {
@@ -328,7 +365,7 @@ final class LotsOfFramesTests: XCTestCase {
         XCTAssertEqual(collage.exportSize,CGSize(width:1170,height:2532))
         XCTAssertEqual(try JSONDecoder().decode(Collage.self,from:JSONEncoder().encode(collage)),collage)
         func render(_ value: Collage) -> Data? {
-            ImageRenderer(content:CanvasView(collage:.constant(value),selected:.constant(nil),editing:false).frame(width:200,height:400)).uiImage?.pngData()
+            ImageRenderer(content:CanvasView(collage:.constant(value),selected:.constant(nil),editing:false).frame(width:200,height:400)).uiImage?.renderedPixels()
         }
         let withGuide = try XCTUnwrap(render(collage))
         XCTAssertNil(SavedTemplate(name:"Layout",collage:collage).layout.homeScreenGuide)
@@ -343,7 +380,7 @@ final class LotsOfFramesTests: XCTestCase {
             UIColor.blue.setFill(); context.fill(CGRect(x:0,y:0,width:100,height:200))
         }
         func render(_ value: Collage) -> Data? {
-            ImageRenderer(content:CanvasView(collage:.constant(value),selected:.constant(nil),editing:true).frame(width:200,height:250)).uiImage?.pngData()
+            ImageRenderer(content:CanvasView(collage:.constant(value),selected:.constant(nil),editing:true).frame(width:200,height:250)).uiImage?.renderedPixels()
         }
         let background = try XCTUnwrap(render(collage))
         collage.homeScreenGuide = HomeScreenGuide(screenshot:try XCTUnwrap(image.pngData()),size:WallpaperSize(width:100,height:200))
@@ -478,7 +515,7 @@ final class LotsOfFramesTests: XCTestCase {
             XCTAssertEqual(decoded.borderStyle, style)
             let renderer = ImageRenderer(content: FramedPhoto(image: photo, layer: layer, width: 100, unit: 1))
             renderer.scale = 1
-            outputs.insert(try XCTUnwrap(renderer.uiImage?.pngData()))
+            outputs.insert(try XCTUnwrap(renderer.uiImage?.renderedPixels()))
         }
         XCTAssertEqual(outputs.count, PhotoBorderStyle.allCases.count)
         var legacy = CollageLayer(photo: photo.pngData())
@@ -486,12 +523,104 @@ final class LotsOfFramesTests: XCTestCase {
         let old = ImageRenderer(content: FramedPhoto(image: photo, layer: legacy, width: 100, unit: 1))
         legacy.borderStyle = .solid
         let solid = ImageRenderer(content: FramedPhoto(image: photo, layer: legacy, width: 100, unit: 1))
-        XCTAssertEqual(old.uiImage?.pngData(), solid.uiImage?.pngData())
+        XCTAssertEqual(old.uiImage?.renderedPixels(), solid.uiImage?.renderedPixels())
+    }
+
+    func testGridBuilderFitsEveryPhotoCount() {
+        let size = WallpaperSize(width: 1170, height: 2532)
+        for format in CanvasFormat.allCases {
+            let ratio = format == .wallpaper ? size.ratio : format.ratio
+            for count in 1...100 {
+                let grid = CollageTemplate.automaticGrid(count: count, format: format, wallpaper: size)
+                XCTAssertEqual(grid.slots.count, count)
+                let rows = Dictionary(grouping: grid.slots, by: \.y)
+                let gap = grid.slots[0].y - grid.slots[0].height / 2
+                XCTAssertGreaterThan(gap, 0)
+                var bottom = 0.0
+                for y in rows.keys.sorted() {
+                    let row = rows[y]!
+                    XCTAssertEqual(y - row[0].height / 2 - bottom, gap, accuracy: 1e-8)
+                    var right = 0.0
+                    for slot in row {
+                        XCTAssertGreaterThan(slot.width, 0)
+                        XCTAssertGreaterThan(slot.height, 0)
+                        XCTAssertEqual((slot.x - slot.width / 2 - right) * ratio, gap, accuracy: 1e-8)
+                        right = slot.x + slot.width / 2
+                    }
+                    XCTAssertEqual((1 - right) * ratio, gap, accuracy: 1e-8)
+                    bottom = y + row[0].height / 2
+                }
+                XCTAssertEqual(1 - bottom, gap, accuracy: 1e-8)
+            }
+        }
+    }
+
+    @MainActor func testMonthlyTemplates() throws {
+        let photos = (1...12).map { Data([UInt8($0)]) }
+        XCTAssertEqual(CollageTemplate.monthly.count, 3)
+        for template in CollageTemplate.monthly {
+            let filled = template.makeCollage(photos: photos)
+            XCTAssertEqual(filled.layers.compactMap(\.photo), photos)
+            let layout = template.makeCollage()
+            XCTAssertEqual(layout.emptySlots, 12)
+            let labels = layout.layers.filter(\.isText).dropFirst()
+            XCTAssertEqual(labels.map { $0.text.lowercased() },
+                           "january february march april may june july august september october november december".split(separator: " ").map(String.init))
+            for (slot, label) in zip(template.slots, labels) {
+                XCTAssertEqual(slot.x, label.x)
+                XCTAssertGreaterThan(label.y, slot.y + slot.height / 2)
+                XCTAssertLessThan(label.textHeight(canvasRatio: layout.canvasRatio), 55, label.text)
+            }
+            let renderer = ImageRenderer(content: CanvasView(collage: .constant(layout), selected: .constant(nil), editing: false)
+                .frame(width: 1080, height: 1080 / layout.canvasRatio))
+            let preview = XCTAttachment(image: try XCTUnwrap(renderer.uiImage))
+            preview.name = template.id
+            preview.lifetime = .keepAlways
+            add(preview)
+        }
+    }
+
+    @MainActor func testBooksReadTemplate() throws {
+        let template = try XCTUnwrap(CollageTemplate.all.first { $0.id == "books-read" })
+        var journal = template.makeCollage()
+        XCTAssertEqual(journal.format, .story)
+        XCTAssertEqual(journal.wallpaperDesign, "starlit-library")
+        XCTAssertEqual(journal.emptySlots, 16)
+        let captions = journal.layers.filter(\.isText)
+        XCTAssertEqual(captions.count, 2)
+        XCTAssertTrue(captions[0].text.hasPrefix("Books Read in "))
+        XCTAssertLessThan(captions[0].textHeight(canvasRatio: journal.canvasRatio), 150)
+        var previews = Set<Data>()
+        for design in WallpaperDesign.journals {
+            var variant = journal
+            variant.wallpaperDesign = design.id
+            let restored = try JSONDecoder().decode(Collage.self, from: JSONEncoder().encode(variant))
+            XCTAssertEqual(restored, variant)
+            let renderer = ImageRenderer(content: CanvasView(collage: .constant(restored), selected: .constant(nil), editing: false)
+                .frame(width: 1080, height: 1920))
+            let image = try XCTUnwrap(renderer.uiImage)
+            XCTAssertTrue(previews.insert(try XCTUnwrap(image.pngData())).inserted, design.name)
+            let preview = XCTAttachment(image: image)
+            preview.name = "BooksRead" + (try XCTUnwrap(design.border)).label
+            preview.lifetime = .keepAlways
+            add(preview)
+        }
+        for index in 0..<16 {
+            let layer = journal.layers[index]
+            XCTAssertEqual(try XCTUnwrap(layer.crop?.fixedRatio), 2.0 / 3, accuracy: 0.0001)
+            XCTAssertEqual(layer.x, 0.194 + Double(index % 4) * 0.204, accuracy: 0.0001)
+            XCTAssertEqual(layer.y, 0.27025 + Double(index / 4) * 0.1665, accuracy: 0.0001)
+            XCTAssertEqual(journal.addPhoto(Data([UInt8(index)])), layer.id)
+        }
+        journal.layers[16].text = "Books Read in 2027"
+        XCTAssertEqual(journal.photoCount, 16)
+        XCTAssertEqual(journal.withoutEmptyFrames, journal)
+        XCTAssertEqual(try JSONDecoder().decode(Collage.self, from: JSONEncoder().encode(journal)), journal)
     }
 
     func testAllTemplatesHaveUniqueLayoutsAndSafeFrames() throws {
-        XCTAssertEqual(CollageTemplate.all.count, 53)
-        XCTAssertEqual(Set(CollageTemplate.all.map(\.id)).count, 53)
+        XCTAssertEqual(CollageTemplate.all.count, 57)
+        XCTAssertEqual(Set(CollageTemplate.all.map(\.id)).count, 57)
         var layouts = Set<String>()
         for template in CollageTemplate.all {
             let collage = template.makeCollage()
@@ -515,7 +644,7 @@ final class LotsOfFramesTests: XCTestCase {
             let decoded = try JSONDecoder().decode(Collage.self, from: JSONEncoder().encode(collage))
             XCTAssertEqual(decoded, collage)
         }
-        XCTAssertEqual(layouts.count, 53)
+        XCTAssertEqual(layouts.count, 57)
     }
     @MainActor func testTemplateFramesAllowExtraPhotosReorderingAndDeletion() throws {
         let studio = Studio()
@@ -537,7 +666,7 @@ final class LotsOfFramesTests: XCTestCase {
         for style in PhotoBorderStyle.decorativeFrames {
             let red = ImageRenderer(content: DecorativeFrame(style: style, color: .red, thickness: 20).frame(width: 180, height: 150))
             let blue = ImageRenderer(content: DecorativeFrame(style: style, color: .blue, thickness: 20).frame(width: 180, height: 150))
-            XCTAssertNotEqual(try XCTUnwrap(red.uiImage?.pngData()), try XCTUnwrap(blue.uiImage?.pngData()), style.rawValue)
+            XCTAssertNotEqual(try XCTUnwrap(red.uiImage?.renderedPixels()), try XCTUnwrap(blue.uiImage?.renderedPixels()), style.rawValue)
         }
         let view = VStack(spacing: 18) {
             ForEach(0..<7) { row in
@@ -560,7 +689,7 @@ final class LotsOfFramesTests: XCTestCase {
 
     func testScrapbookAccentsAndEditableCaptionsPersist() throws {
         XCTAssertEqual(CollageTemplate.scrapbook.count, 6)
-        XCTAssertEqual(CollageTemplate.cleanGrids.count, 9)
+        XCTAssertEqual(CollageTemplate.cleanGrids.count, 10)
         let scrapbook = CollageTemplate.scrapbook[0].makeCollage()
         XCTAssertTrue(scrapbook.layers.allSatisfy { $0.photoAccent == .tape })
         XCTAssertEqual(scrapbook.paperTexture, .kraft)
@@ -903,3 +1032,33 @@ final class ReviewRegressionTests: XCTestCase {
         XCTAssertEqual(try CollageProject.load(from: project.url).collage.layers[0].text, "Latest")
     }
 }
+
+#if targetEnvironment(macCatalyst)
+final class DesktopTests: XCTestCase {
+    @MainActor func testDesktopEditor() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let project = CollageProject(name: "Reading journal", collage: CollageTemplate.booksRead.makeCollage())
+        defer {
+            window.isHidden = true
+            try? project.delete()
+        }
+        let host = UIHostingController(rootView: EditorView(project: project).tint(StudioDesign.accent))
+        window.rootViewController = host
+        window.isHidden = false
+        try await Task.sleep(for: .milliseconds(900))
+        let view = try XCTUnwrap(host.view)
+        XCTAssertGreaterThan(view.bounds.width, 900)
+        let image = UIGraphicsImageRenderer(bounds: view.bounds).image { _ in
+            view.drawHierarchy(in: view.bounds, afterScreenUpdates: true)
+        }
+        let shot = XCTAttachment(image: image)
+        shot.name = "DesktopEditor"
+        shot.lifetime = .keepAlways
+        add(shot)
+        let data = try XCTUnwrap(image.pngData())
+        let photo = try await ImagePipeline.load(data)
+        XCTAssertEqual(photo, data)
+    }
+}
+#endif
