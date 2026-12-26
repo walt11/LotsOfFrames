@@ -148,6 +148,34 @@ struct Collage: Codable, Equatable {
     var templateID: String?
     var paperTexture: PaperTexture?
     var homeScreenGuide: HomeScreenGuide?
+    var hasDesign: Bool {
+        if !layers.isEmpty || templateID != nil || backgroundPhoto != nil || wallpaperDesign != nil { return true }
+        switch backdrop {
+        case .color: return primary != .white || (paperTexture ?? .plain) != .plain
+        case .gradient: return primary != .cream || secondary != .peach
+        default: return true
+        }
+    }
+    func layoutSummary(replacing original: Collage, frames: Int) -> String {
+        var details: [String] = []
+        if original.photoCount > 0 {
+            details.append("Keeps \(counted(original.photoCount, "photo")).")
+            let extra = original.photoCount - frames
+            if extra > 0 { details.append("\(counted(extra, "extra photo")) outside the new frames.") }
+        }
+        var replaced = ["the layout"]
+        let text = original.layers.filter(\.isText).count
+        let stickers = original.layers.filter { $0.object != nil }.count
+        if text > 0 { replaced.append(counted(text, "caption")) }
+        if stickers > 0 { replaced.append(counted(stickers, "sticker")) }
+        if backdrop != original.backdrop || primary != original.primary || secondary != original.secondary ||
+            wallpaperDesign != original.wallpaperDesign || backgroundPhoto != original.backgroundPhoto ||
+            paperTexture != original.paperTexture || backgroundCrop != original.backgroundCrop {
+            replaced.append("the background")
+        }
+        details.append("Replaces \(replaced.formatted(.list(type: .and))).")
+        return details.joined(separator: " ")
+    }
     var canvasRatio: CGFloat { format == .wallpaper ? (wallpaper ?? WallpaperSize()).ratio : format.ratio }
     var exportSize: CGSize {
         if format == .wallpaper { return (wallpaper ?? WallpaperSize()).size }

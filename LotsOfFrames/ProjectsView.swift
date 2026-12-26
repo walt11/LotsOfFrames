@@ -16,6 +16,8 @@ struct ProjectsView: View {
     @State private var error: String?
     @State private var renaming: CollageProject?
     @State private var deleting: CollageProject?
+    @State private var recentlyRemoved: [UUID] = []
+    @State private var changingLibrary = false
     @State private var selecting = false
     @State private var selectedProjects: Set<UUID> = []
     @State private var confirmBatchDelete = false
@@ -50,16 +52,19 @@ struct ProjectsView: View {
                         HStack {
                             Text(selecting ? "\(selectedProjects.count) selected" : "Your projects").font(.title2.bold())
                             Spacer()
-                            if selecting { Button("Done") { selecting = false; selectedProjects.removeAll() } }
-                            else { Text("\(projects.count)").foregroundStyle(.secondary) }
+                            if selecting { Button("Done") { selecting = false; selectedProjects.removeAll() }.frame(minHeight: 44) }
+                            else {
+                                Text("\(visibleProjects.count)").foregroundStyle(.secondary)
+                                Button("Select") { selecting = true }.frame(minHeight: 44).disabled(visibleProjects.isEmpty)
+                            }
                         }
                         if selecting {
                             HStack {
-                                Button(selectedProjects.count == projects.count ? "Deselect all" : "Select all") {
-                                    selectedProjects = selectedProjects.count == projects.count ? [] : Set(projects.map(\.id))
-                                }
+                                Button(selectAllTitle) {
+                                    selectedProjects = allVisibleSelected ? [] : visibleIDs
+                                }.frame(minHeight: 44).disabled(visibleIDs.isEmpty)
                                 Spacer()
-                                Button("Delete (\(selectedProjects.count))", systemImage: "trash", role: .destructive) { confirmBatchDelete = true }.disabled(selectedProjects.isEmpty)
+                                Button("Delete (\(selectedProjects.count))", systemImage: "trash", role: .destructive) { confirmBatchDelete = true }.frame(minHeight: 44).disabled(selectedProjects.isEmpty)
                             }.font(.subheadline)
                         }
                     }
@@ -93,7 +98,7 @@ struct ProjectsView: View {
                                     Text(project.modified, style: .date).font(.caption).foregroundStyle(.secondary)
                                     Spacer(minLength: 0)
                                     if !selecting {
-                                        Menu { projectActions(project) } label: { Image(systemName: "ellipsis").frame(width: 40, height: 40) }.accessibilityLabel("Actions for \(project.name)")
+                                        Menu { projectActions(project) } label: { Image(systemName: "ellipsis").frame(width: 44, height: 44) }.accessibilityLabel("Actions for \(project.name)")
                                     }
                                 }
                             }.padding(12).background(.white, in: RoundedRectangle(cornerRadius: 20))
@@ -108,6 +113,22 @@ struct ProjectsView: View {
             .background(StudioDesign.workspace)
             .foregroundStyle(StudioDesign.ink)
             .toolbar(.hidden, for: .navigationBar)
+            .disabled(changingLibrary)
+            .onChange(of: visibleIDs) { _, ids in selectedProjects.formIntersection(ids) }
+            .safeAreaInset(edge: .bottom) {
+                if !recentlyRemoved.isEmpty {
+                    HStack {
+                        Text("Moved \(counted(recentlyRemoved.count, "project")) to Recently Deleted")
+                        Spacer()
+                        Button("Undo") { restoreLastDeletion() }.bold().frame(minHeight: 44)
+                    }.padding(.horizontal).background(.regularMaterial)
+                        .task(id: recentlyRemoved) {
+                            do { try await Task.sleep(for: .seconds(8)) } catch { return }
+                            recentlyRemoved = []
+                        }
+                }
+            }
+            .onChange(of: recovering) { _, open in if open { recentlyRemoved = [] } }
             .onAppear { reload() }
             .sheet(isPresented: $recovering, onDismiss: { reload() }) { RecoveryView() }
             .sheet(item: $backupShare, onDismiss: {
@@ -139,8 +160,8 @@ struct ProjectsView: View {
                         .navigationTitle("New project")
                         .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { creating = false } } }
                         .navigationDestination(isPresented: $templates) {
-                            TemplateGallery(apply: { template, size in
-                                create(template.makeCollage(wallpaper: size), fallbackName: template.name)
+                            TemplateGallery(apply: { template, layout, _ in
+                                create(layout, fallbackName: template.name, keepFormat: true)
                             }, customTemplates: customTemplates, deleteCustom: { id in
                                 do {
                                     let updated = customTemplates.filter { $0.id != id }
@@ -153,7 +174,7 @@ struct ProjectsView: View {
                                     if let index = updated.firstIndex(where: { $0.id == id }) { updated[index].name = name }
                                     try SavedTemplate.store(updated); customTemplates = updated
                                 } catch { self.error = error.localizedDescription }
-                            }, hasContent: false, wallpaper: canvasFormat == .wallpaper ? wallpaperSize.clamped : .thisDevice, targetFormat: canvasFormat)
+                            }, wallpaper: canvasFormat == .wallpaper ? wallpaperSize.clamped : .thisDevice, targetFormat: canvasFormat)
                                 .navigationTitle("Templates")
                         }
                 }
@@ -177,7 +198,7 @@ struct ProjectsView: View {
             .alert("Delete project?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })) {
                 Button("Delete", role: .destructive) {
                     guard let project = deleting else { return }
-                    Task { do { try await Task.detached { try project.delete() }.value; reload() } catch { self.error = error.localizedDescription } }
+                    removeProjects([project])
                     deleting = nil
                 }
                 Button("Cancel", role: .cancel) { deleting = nil }
@@ -193,13 +214,41 @@ struct ProjectsView: View {
         return sortByName ? filtered.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending } : filtered.sorted { $0.modified > $1.modified }
     }
     private func deleteSelectedProjects() {
-        let targets = projects.filter { selectedProjects.contains($0.id) }
+        removeProjects(visibleProjects.filter { selectedProjects.contains($0.id) })
+    }
+    private var visibleIDs: Set<UUID> { Set(visibleProjects.map(\.id)) }
+    private var selectAllTitle: String {
+        if allVisibleSelected { return "Deselect all" }
+        if search.isEmpty { return "Select all" }
+        return visibleProjects.count == 1 ? "Select 1 result" : "Select all \(visibleProjects.count) results"
+    }
+    private var allVisibleSelected: Bool { !visibleIDs.isEmpty && visibleIDs == selectedProjects }
+
+    private func restoreLastDeletion() {
+        let ids = recentlyRemoved
+        recentlyRemoved = []
+        changingLibrary = true
         Task {
+            defer { changingLibrary = false; reload() }
+            for id in ids {
+                do { try await Task.detached { try CollageProject.restoreDeleted(CollageProject.deletedURL(id)) }.value }
+                catch { self.error = "Could not restore a project. Check Recently Deleted. \(error.localizedDescription)" }
+            }
+        }
+    }
+    private func removeProjects(_ targets: [CollageProject]) {
+        guard !changingLibrary, !targets.isEmpty else { return }
+        changingLibrary = true
+        recentlyRemoved = []
+        Task {
+            defer { changingLibrary = false }
+            var removed: [UUID] = []
             var failed: [String] = []
             for project in targets {
-                do { try await Task.detached { try project.delete() }.value; selectedProjects.remove(project.id) }
+                do { try await Task.detached { try project.delete() }.value; removed.append(project.id); selectedProjects.remove(project.id) }
                 catch { failed.append(project.name) }
             }
+            recentlyRemoved = removed
             reload()
             if failed.isEmpty { selecting = false; selectedProjects.removeAll() }
             else { error = "Could not delete: " + failed.joined(separator: ", ") }

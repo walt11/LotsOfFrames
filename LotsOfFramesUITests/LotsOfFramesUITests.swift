@@ -29,7 +29,7 @@ final class LotsOfFramesUITests: XCTestCase {
         app.buttons["Add content"].firstMatch.tap()
         XCTAssertTrue(app.buttons[kind].waitForExistence(timeout: 3))
         app.buttons[kind].tap()
-        let title = kind == "Add text" ? "Edit layer" : "Add stickers"
+        let title = kind == "Add text" ? "Add text" : "Add stickers"
         XCTAssertTrue(app.navigationBars[title].waitForExistence(timeout: 4))
     }
     private func deleteSelection(_ app: XCUIApplication) {
@@ -61,6 +61,23 @@ final class LotsOfFramesUITests: XCTestCase {
         let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot()); attachment.name = name; attachment.lifetime = .keepAlways; add(attachment)
     }
 
+    func testBackgroundCancelAndUndo() {
+        let app = launch()
+        XCTAssertTrue(app.buttons["Add your first photo"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["Add content"].exists)
+        app.buttons["Backgrounds"].tap()
+        app.buttons["Designs"].tap()
+        app.buttons["Cancel"].tap()
+        XCTAssertFalse(app.buttons["Undo"].isEnabled)
+        app.buttons["Backgrounds"].tap()
+        XCTAssertTrue(app.buttons["Gradient"].isSelected)
+        app.buttons["Designs"].tap()
+        app.buttons["Apply"].tap()
+        XCTAssertTrue(app.buttons["Undo"].isEnabled)
+        app.buttons["Undo"].tap()
+        XCTAssertTrue(app.buttons["Add your first photo"].exists)
+    }
+
     func testStudioWalkthrough() {
         let app = launch(["--uitesting", "--photo-fixture"])
         attach(app, "Studio workspace")
@@ -71,7 +88,7 @@ final class LotsOfFramesUITests: XCTestCase {
         app.textFields["Search 97 wallpapers"].tap()
         app.textFields["Search 97 wallpapers"].typeText("Sage Leaves\n")
         app.buttons["Sage Leaves"].tap()
-        app.buttons["Done"].tap()
+        app.buttons["Apply"].tap()
         app.buttons["Export collage"].tap()
         XCTAssertTrue(app.buttons["Save to Photos"].waitForExistence(timeout: 4))
         attach(app, "Studio export")
@@ -96,32 +113,48 @@ final class LotsOfFramesUITests: XCTestCase {
     }
     func testProjectSelectionDeletionAndCancel() {
         let app = launch([])
-        let names = ["Delete check " + UUID().uuidString.prefix(6), "Keep check " + UUID().uuidString.prefix(6)]
-        for name in names {
-            app.buttons["New project"].tap()
+        let original = "Library " + UUID().uuidString.prefix(6)
+        let names = [original + " copy", original]
+        app.buttons["New project"].tap()
         app.buttons["Continue"].tap()
-            app.textFields["Untitled project"].tap()
-            app.textFields["Untitled project"].typeText(name)
-            app.buttons["Blank canvas"].tap()
-            XCTAssertTrue(app.buttons["Projects"].waitForExistence(timeout: 5))
-            app.buttons["Projects"].tap()
-            XCTAssertTrue(app.staticTexts["Your projects"].waitForExistence(timeout: 5))
-        }
-        // The card's visible actions button offers the same actions as a long press.
-        app.buttons["Actions for \(names[0])"].tap()
+        let nameField = app.textFields["Untitled project"]
+        nameField.tap()
+        nameField.typeText(original + "\n")
+        app.buttons["Blank canvas"].tap()
+        XCTAssertTrue(app.buttons["Projects"].waitForExistence(timeout: 8))
+        // Start from a fresh library and verify the saved project can be duplicated.
+        app.terminate()
+        app.launch()
+        let actions = app.buttons["Actions for " + original]
+        XCTAssertTrue(actions.waitForExistence(timeout: 8))
+        actions.tap()
+        app.buttons["Duplicate"].tap()
+        XCTAssertTrue(app.buttons["Actions for " + names[0]].waitForExistence(timeout: 8))
+        let search = app.textFields["Search projects"]
+        search.tap()
+        search.typeText(names[0] + "\n")
         app.buttons["Select"].tap()
+        let selectResult = app.buttons["Select 1 result"]
+        XCTAssertTrue(selectResult.waitForExistence(timeout: 4))
+        selectResult.tap()
+        XCTAssertTrue(app.buttons["Delete (1)"].exists)
         app.buttons["Delete (1)"].tap()
         app.alerts.buttons["Cancel"].tap()
-        XCTAssertTrue(app.staticTexts[names[0]].exists)
+        XCTAssertTrue(app.buttons[names[0]].exists)
         app.buttons["Delete (1)"].tap()
         app.alerts.buttons["Delete"].tap()
-        XCTAssertTrue(app.staticTexts["Your projects"].waitForExistence(timeout: 5))
-        XCTAssertFalse(app.staticTexts[names[0]].exists)
-        XCTAssertTrue(app.staticTexts[names[1]].exists)
-        app.staticTexts[names[1]].press(forDuration: 1)
-        app.buttons["Delete project"].tap()
-        app.alerts.buttons["Delete"].tap()
-        XCTAssertTrue(app.staticTexts[names[1]].waitForNonExistence(timeout: 5))
+        let undo = app.buttons["Undo"]
+        XCTAssertTrue(undo.waitForExistence(timeout: 5))
+        undo.tap()
+        XCTAssertTrue(app.buttons["Actions for \(names[0])"].waitForExistence(timeout: 5))
+        app.buttons["Clear search"].tap()
+        XCTAssertTrue(app.buttons["Actions for \(names[1])"].waitForExistence(timeout: 5))
+        for name in names {
+            app.buttons["Actions for \(name)"].tap()
+            app.buttons["Delete project"].tap()
+            app.alerts.buttons["Delete"].tap()
+            XCTAssertTrue(app.staticTexts[name].waitForNonExistence(timeout: 5))
+        }
     }
     func testProjectsCreateReopenAndDuplicate() {
         let app = launch([])
@@ -134,13 +167,13 @@ final class LotsOfFramesUITests: XCTestCase {
         app.buttons["Blank canvas"].tap()
         XCTAssertTrue(app.buttons["Projects"].waitForExistence(timeout: 5))
         addContent(app, "Add text")
-        XCTAssertTrue(app.buttons["Done"].waitForExistence(timeout: 3))
-        app.buttons["Done"].tap()
+        app.typeText("Summer memories")
+        app.buttons["Add"].tap()
         app.buttons["Projects"].tap()
         XCTAssertTrue(app.staticTexts[name].waitForExistence(timeout: 5))
         app.terminate(); app.launch()
         app.staticTexts[name].firstMatch.tap()
-        XCTAssertTrue(app.buttons["Your words here"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Summer memories"].waitForExistence(timeout: 5))
         attach(app, "Reopened project")
         app.buttons["Projects"].tap()
         app.buttons["Actions for \(name)"].tap()
@@ -162,6 +195,9 @@ final class LotsOfFramesUITests: XCTestCase {
         let name = "Shape check " + UUID().uuidString.prefix(4)
         app.textFields["Untitled project"].tap()
         app.textFields["Untitled project"].typeText(name)
+        app.buttons["Change canvas"].tap()
+        app.buttons["Continue"].tap()
+        XCTAssertEqual(app.textFields["Untitled project"].value as? String, name)
         app.buttons["Choose a template"].tap()
         // Companions is a landscape template; the default format choice is Portrait.
         let template = app.buttons["template-companions"]
@@ -225,7 +261,7 @@ final class LotsOfFramesUITests: XCTestCase {
         addContent(app, "Add text")
         XCTAssertTrue(app.textFields["layerText"].waitForExistence(timeout: 3))
         app.buttons["cancelLayerEdits"].tap()
-        XCTAssertFalse(app.buttons["Your words here"].exists)
+        XCTAssertFalse(app.buttons["Summer memories"].exists)
     }
     func testDirectManipulationAndUndo() {
         let app = launch(["--uitesting", "--photo-fixture"])
@@ -296,26 +332,23 @@ final class LotsOfFramesUITests: XCTestCase {
         deleteSelection(app)
         XCTAssertFalse(app.buttons["our story"].exists)
         addContent(app, "Add text")
-        for _ in 0..<6 {
-            if app.buttons["deleteTextBox"].exists && app.buttons["deleteTextBox"].isHittable { break }
-            app.collectionViews.firstMatch.swipeUp()
-        }
-        app.buttons["deleteTextBox"].tap()
-        app.buttons["Done"].tap()
-        XCTAssertTrue(app.buttons["Your words here"].waitForNonExistence(timeout: 3))
+        XCTAssertFalse(app.buttons["Add"].isEnabled)
+        app.buttons["Cancel"].tap()
+        XCTAssertFalse(app.buttons["Summer memories"].exists)
         addContent(app, "Add text")
-        app.buttons["Done"].tap()
+        app.typeText("Summer memories")
+        app.buttons["Add"].tap()
         canvasMenu(app, "Blank slate")
         app.buttons["Cancel"].tap()
         app.buttons["Done"].tap()
-        XCTAssertTrue(app.buttons["Your words here"].exists)
+        XCTAssertTrue(app.buttons["Summer memories"].exists)
         canvasMenu(app, "Blank slate")
         app.buttons["Reset canvas"].tap()
-        XCTAssertFalse(app.buttons["Your words here"].exists)
+        XCTAssertFalse(app.buttons["Summer memories"].exists)
         XCTAssertFalse(app.buttons["Empty photo frame"].exists)
         // Undo brings back the whole canvas, including the template's frames.
         app.buttons["Undo"].tap()
-        XCTAssertTrue(app.buttons["Your words here"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["Summer memories"].waitForExistence(timeout: 3))
         XCTAssertTrue(app.buttons["Empty photo frame"].exists)
         undoEverything(app)
         XCTAssertFalse(app.buttons["Empty photo frame"].exists)
@@ -411,7 +444,7 @@ final class LotsOfFramesUITests: XCTestCase {
         XCTAssertTrue(custom.waitForExistence(timeout: 3)); custom.tap()
         XCTAssertTrue(app.staticTexts[templateName].waitForExistence(timeout: 3))
         app.staticTexts[templateName].tap()
-        app.buttons["Use template"].tap()
+        app.buttons["Replace layout"].tap()
         XCTAssertTrue(app.buttons["Photo layer"].waitForExistence(timeout: 3), "The existing photo fills the saved frame")
         XCTAssertTrue(app.buttons["Undo"].isEnabled)
     }
@@ -444,13 +477,25 @@ final class LotsOfFramesUITests: XCTestCase {
         let editor = field.waitForExistence(timeout: 2) ? field : textView
         XCTAssertTrue(editor.waitForExistence(timeout: 3))
         editor.tap()
-        editor.typeText(" — Summer memories")
-        app.buttons["Done"].tap()
+        XCTAssertFalse(app.buttons["Add"].isEnabled)
+        editor.typeText("Summer memories")
+        app.buttons["Add"].tap()
+        XCTAssertTrue(app.buttons["Summer memories"].waitForExistence(timeout: 4))
+        let resize = element(app, label: "Resize selected layer")
+        let rotate = element(app, label: "Rotate selected layer")
+        XCTAssertLessThanOrEqual(rotate.frame.maxY, resize.frame.minY)
+        attach(app, "Selected caption")
+        let caption = app.buttons["Summer memories"]
+        let initial = caption.value as? String
+        let handle = resize.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        handle.press(forDuration: 0.2, thenDragTo: handle.withOffset(CGVector(dx: 24, dy: 0)))
+        XCTAssertNotEqual(caption.value as? String, initial)
+        XCTAssertEqual(position(caption.value), position(initial))
         XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Summer memories")).firstMatch.waitForExistence(timeout: 3))
         app.buttons["Backgrounds"].tap()
         XCTAssertTrue(app.navigationBars["Backgrounds"].waitForExistence(timeout: 3))
         app.buttons["Color"].tap()
-        app.buttons["Done"].tap()
+        app.buttons["Apply"].tap()
         app.buttons["Export collage"].tap()
         XCTAssertTrue(app.buttons["Share image"].waitForExistence(timeout: 3))
         XCTAssertTrue(app.buttons["Save to Photos"].exists)
@@ -488,7 +533,7 @@ final class LotsOfFramesUITests: XCTestCase {
         XCTAssertTrue(pumpkin.isHittable)
         pumpkin.tap()
         attach(app, "Halloween wallpaper gallery")
-        app.buttons["Done"].tap()
+        app.buttons["Apply"].tap()
         app.buttons["Backgrounds"].tap()
         XCTAssertTrue(app.buttons["wallpaperCollection-Halloween"].waitForExistence(timeout: 3))
         attach(app, "Selected wallpaper preview")
@@ -574,6 +619,7 @@ final class LotsOfFramesUITests: XCTestCase {
     func testQuoteAndVerseReferenceEditing() {
         let app = launch()
         addContent(app, "Add text")
+        app.typeText("Summer memories")
         app.buttons["textKind"].tap()
         app.buttons["Quote"].tap()
         let reference = app.textFields["textReference"]
@@ -583,8 +629,8 @@ final class LotsOfFramesUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Fonts"].waitForExistence(timeout: 3))
         attach(app, "Font examples")
         app.buttons["Georgia"].tap()
-        app.buttons["Done"].tap()
-        let layer = app.buttons["Your words here"]
+        app.buttons["Add"].tap()
+        let layer = app.buttons["Summer memories"]
         openEditor(app, layer)
         XCTAssertEqual(app.textFields["textReference"].value as? String, "My author")
         app.buttons["textKind"].tap()

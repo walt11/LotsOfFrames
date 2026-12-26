@@ -146,6 +146,28 @@ final class Studio: ObservableObject {
             collage.convertToFreeform()
         }
     }
+    func openLayoutCopy(_ layout: Collage) async -> Bool {
+        guard let original = project else { return false }
+        pendingSave?.cancel()
+        guard await saveAsync(final: true) else { return false }
+        let copy = CollageProject(name: original.name + " copy", collage: layout)
+        do {
+            try await ProjectDisk.shared.save(copy)
+            endEdit()
+            project = copy
+            restoring = true
+            collage = layout
+            restoring = false
+            selected = nil
+            undoHistory.removeAll()
+            redoHistory.removeAll()
+            thumbnailStale = true
+            return true
+        } catch {
+            message = "Could not create a copy. \(error.localizedDescription)"
+            return false
+        }
+    }
     func saveTemplate(name: String) {
         let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty, !collage.layers.isEmpty else { return }
@@ -203,11 +225,13 @@ final class Studio: ObservableObject {
         do {
             if changed {
                 try await ProjectDisk.shared.save(snapshot)
+                // An earlier autosave may finish after opening a template copy.
+                guard project?.id == snapshot.id else { return true }
                 project = snapshot; thumbnailStale = true
             }
             if final && thumbnailStale {
                 await DecodedImages.prepare(snapshot.collage, pixels: 1200)
-                if let data = await snapshot.thumbnailData() { try await ProjectDisk.shared.writeThumbnail(data, project: snapshot); if collage == snapshot.collage { thumbnailStale = false } }
+                if let data = await snapshot.thumbnailData() { try await ProjectDisk.shared.writeThumbnail(data, project: snapshot); if project?.id == snapshot.id && collage == snapshot.collage { thumbnailStale = false } }
             }
             return true
         } catch { message = "Could not save this project. \(error.localizedDescription)"; return false }

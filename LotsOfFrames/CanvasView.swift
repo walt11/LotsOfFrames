@@ -65,7 +65,7 @@ struct CanvasView: View {
                                 Image(systemName: "photo.badge.plus")
                             }
                             .font(.system(size: 12, weight: .semibold))
-                            .padding(.horizontal, 8).frame(minHeight: 32)
+                            .padding(.horizontal, 8).frame(minHeight: 44)
                             .foregroundStyle(.white)
                             .background(StudioDesign.accent, in: Capsule())
                         }
@@ -143,6 +143,13 @@ struct LayerView: View {
     @State private var manipulation = Manipulation.move
     @State private var measuredSize: CGSize = .zero
     @State private var startSize: CGSize = .zero
+    // The same bounds drive drawing and hit testing. Keep a clear center for dragging.
+    private var handlePadding: CGFloat {
+        let size = manipulationStart == nil ? measuredSize : startSize
+        return layer.isText || min(size.width, size.height) < 94 ? 44 : 0
+    }
+    private var handleX: CGFloat { measuredSize.width / 2 + handlePadding - 22 }
+    private var handleY: CGFloat { measuredSize.height / 2 + handlePadding - 22 }
     @State private var pinchOriginal: CollageLayer?
     @GestureState private var rotation: Angle = .zero
     private enum Manipulation { case move, resize, rotate }
@@ -157,8 +164,11 @@ struct LayerView: View {
             .accessibilityValue("Position \(Int(layer.x * 100)), \(Int(layer.y * 100)); size \(Int(layer.width * 100)); rotation \(Int(layer.angle))")
             .accessibilityHint("Drag to move. Double tap to edit. Select to show resize and rotate handles.")
             .accessibilityAddTraits(.isButton)
+            .accessibilityAddTraits(selected ? .isSelected : [])
+            .accessibilityAction(named: "Select") { if editing { select() } }
             // Matches the hint: activating a layer with VoiceOver opens its editor.
             .accessibilityAction { if editing { select(); edit?() } }
+            .padding(selected ? handlePadding : 0)
             .overlay {
                 if selected {
                     RoundedRectangle(cornerRadius: 4).stroke(Color.accentColor, lineWidth: 1.5)
@@ -175,13 +185,13 @@ struct LayerView: View {
                 }
             }
             // Set the hit area before rotating so taps and corner handles follow the rotated layer.
-            .contentShape(Rectangle().inset(by: selected ? -22 : 0))
+            .contentShape(Rectangle().inset(by: selected && handlePadding == 0 ? -22 : 0))
             .rotationEffect(.degrees(layer.angle) + rotation)
             // Single taps select immediately; a double tap still opens the editor.
             .gesture(SpatialTapGesture(coordinateSpace: .named("collageCanvas")).onEnded { value in
                 guard editing else { return }
                 let point = localPoint(value.location, for: layer)
-                if selected && near(point, x: -measuredSize.width / 2 + 22, y: -measuredSize.height / 2 + 22) { edit?() }
+                if selected && near(point, x: -handleX, y: -handleY) { edit?() }
                 else if !selected { select() }
             }.simultaneously(with: SpatialTapGesture(count: 2, coordinateSpace: .named("collageCanvas")).onEnded { _ in
                 if editing { select(); edit?() }
@@ -205,7 +215,7 @@ struct LayerView: View {
         return CGPoint(x: x * cos(angle) + y * sin(angle), y: -x * sin(angle) + y * cos(angle))
     }
     private func near(_ point: CGPoint, x: CGFloat, y: CGFloat) -> Bool {
-        abs(point.x - x) <= 24 && abs(point.y - y) <= 24
+        abs(point.x - x) <= 22 && abs(point.y - y) <= 22
     }
     private var moveGesture: some Gesture {
         DragGesture(minimumDistance: 2, coordinateSpace: .named("collageCanvas"))
@@ -214,8 +224,8 @@ struct LayerView: View {
                     manipulationStart = layer; startSize = measuredSize; manipulation = .move
                     beginEdit?()
                     let point = localPoint(value.startLocation, for: layer)
-                    if selected && near(point, x: startSize.width / 2 - 22, y: startSize.height / 2 - 22) { manipulation = .resize }
-                    else if selected && near(point, x: startSize.width / 2 - 22, y: -startSize.height / 2 + 22) { manipulation = .rotate }
+                    if selected && near(point, x: handleX, y: handleY) { manipulation = .resize }
+                    else if selected && near(point, x: handleX, y: -handleY) { manipulation = .rotate }
                     select()
                 }
                 guard let original = manipulationStart else { return }

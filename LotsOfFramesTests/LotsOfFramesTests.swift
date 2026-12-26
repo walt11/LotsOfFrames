@@ -3,6 +3,53 @@ import SwiftUI
 @testable import LotsOfFrames
 
 final class LotsOfFramesTests: XCTestCase {
+    @MainActor func testLayoutCopyKeepsOriginalAndUsesIndependentHistory() async throws {
+        let original = CollageProject(name: UUID().uuidString, collage: Collage())
+        try original.save()
+        defer {
+            try? FileManager.default.removeItem(at: original.url)
+            try? FileManager.default.removeItem(at: original.assetsDirectory)
+        }
+        let studio = Studio(project: original)
+        studio.collage.layers.append(CollageLayer(text: "Keep this"))
+        var layout = studio.collage
+        layout.applyLayout(CollageTemplate.all[0], wallpaper: .thisDevice)
+        let success = await studio.openLayoutCopy(layout)
+        XCTAssertTrue(success)
+        let copy = try XCTUnwrap(CollageProject.listProjects().0.first { $0.name == original.name + " copy" })
+        defer {
+            try? FileManager.default.removeItem(at: copy.url)
+            try? FileManager.default.removeItem(at: copy.assetsDirectory)
+        }
+        XCTAssertTrue(studio.undoHistory.isEmpty)
+        XCTAssertEqual(try CollageProject.load(from: copy.url).collage, layout)
+        studio.collage.layers.append(CollageLayer(text: "Only in copy"))
+        let saved = await studio.saveAsync()
+        XCTAssertTrue(saved)
+        XCTAssertEqual(try CollageProject.load(from: original.url).collage.layers.map(\.text), ["Keep this"])
+        XCTAssertEqual(try CollageProject.load(from: copy.url).collage.layers.last?.text, "Only in copy")
+    }
+
+    @MainActor func testBackgroundDraftAndLayoutWarning() {
+        let studio = Studio()
+        let initial = studio.collage
+        var draft = initial
+        draft.backdrop = .designs
+        draft.primary = .white
+        draft.wallpaperDesign = WallpaperDesign.all[0].id
+        XCTAssertEqual(studio.collage, initial)
+        XCTAssertTrue(draft.hasDesign)
+        var preview = draft
+        preview.applyLayout(CollageTemplate.all[0], wallpaper: .thisDevice)
+        XCTAssertTrue(preview.layoutSummary(replacing: draft, frames: 1).contains("background"))
+        studio.replaceCanvas { $0 = draft }
+        XCTAssertEqual(studio.undoHistory.count, 1)
+        studio.undo()
+        XCTAssertEqual(studio.collage, initial)
+        studio.redo()
+        XCTAssertEqual(studio.collage, draft)
+    }
+
     func testLayoutApplicationPreservesDestinationAndSurplusPhotos() throws {
         var collage = Collage()
         collage.format = .wallpaper

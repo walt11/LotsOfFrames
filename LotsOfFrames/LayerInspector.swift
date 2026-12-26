@@ -3,6 +3,8 @@ import PhotosUI
 
 struct LayerInspector: View {
     @Binding var layer: CollageLayer
+    let addingText: Bool
+    @FocusState private var typing: Bool
     let collage: Collage
     @State private var tab = Tab.layout
     @State private var replacement: PhotosPickerItem?
@@ -145,7 +147,9 @@ struct LayerInspector: View {
                     Picker("Text style", selection: Binding(get: { layer.textKind ?? .plain }, set: { layer.textKind = $0 })) {
                         ForEach(TextKind.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                     }.accessibilityIdentifier("textKind")
-                    TextField("Text", text: $layer.text, axis: .vertical).lineLimit(2...6).accessibilityIdentifier("layerText")
+                    TextField("Type your caption", text: $layer.text, axis: .vertical)
+                        .lineLimit(2...6).focused($typing).accessibilityIdentifier("layerText")
+                        .onAppear { if addingText && layer.text.isEmpty { typing = true } }
                     if layer.textKind == .quote || layer.textKind == .verse {
                         TextField(layer.textKind == .verse ? "Reference (e.g. Psalm 46:10)" : "Author or source", text: textReference.text, axis: .vertical)
                             .lineLimit(1...3).accessibilityIdentifier("textReference")
@@ -179,8 +183,10 @@ struct LayerInspector: View {
                     }
                     ColorPicker("Text color", selection: paintBinding($layer.textColor))
                     adjustment("Text box opacity", value: Binding(get: { layer.textOpacity ?? 1 }, set: { layer.textOpacity = $0 }), range: 0...1, multiplier: 100, suffix: "%")
-                    Button("Delete text box", systemImage: "trash", role: .destructive, action: delete)
-                        .accessibilityIdentifier("deleteTextBox")
+                    if !addingText {
+                        Button("Delete text box", systemImage: "trash", role: .destructive, action: delete)
+                            .accessibilityIdentifier("deleteTextBox")
+                    }
                 }
                 if layer.textKind == .quote || layer.textKind == .verse {
                     Section(layer.textKind == .verse ? "Reference" : "Author / reference") {
@@ -232,7 +238,7 @@ struct LayerInspector: View {
             Section("Arrange") {
                 Button("Bring to front", systemImage: "square.3.layers.3d.top.filled", action: bringForward)
                 Button("Send to back", systemImage: "square.3.layers.3d.bottom.filled", action: sendBackward)
-                Button("Delete layer", systemImage: "trash", role: .destructive, action: delete)
+                if !addingText { Button("Delete layer", systemImage: "trash", role: .destructive, action: delete) }
             }
             }
             }.scrollDismissesKeyboard(.interactively)
@@ -298,7 +304,9 @@ struct LayerEditingSession: View {
     @State private var original: Collage
     let commit: (Collage, Collage, UUID) -> Void
     let cancel: () -> Void
-    init(collage: Collage, id: UUID, commit: @escaping (Collage, Collage, UUID) -> Void, cancel: @escaping () -> Void) {
+    let addingText: Bool
+    init(collage: Collage, id: UUID, addingText: Bool = false, commit: @escaping (Collage, Collage, UUID) -> Void, cancel: @escaping () -> Void) {
+        self.addingText = addingText
         _draft = State(initialValue: collage)
         _original = State(initialValue: collage)
         self.id = id; self.commit = commit; self.cancel = cancel
@@ -308,7 +316,7 @@ struct LayerEditingSession: View {
             if let layer = draft.layers.first(where: { $0.id == id }) {
                 LayerInspector(layer: Binding(get: { draft.layers.first(where: { $0.id == id }) ?? layer }, set: { value in
                     if let index = draft.layers.firstIndex(where: { $0.id == id }) { draft.layers[index] = value }
-                }), collage: draft, bringForward: { move(toFront: true) }, sendBackward: { move(toFront: false) }, delete: {
+                }), addingText: addingText, collage: draft, bringForward: { move(toFront: true) }, sendBackward: { move(toFront: false) }, delete: {
                     draft.layers.removeAll { $0.id == id }
                 })
             } else {
@@ -322,7 +330,10 @@ struct LayerEditingSession: View {
                 Button("Cancel", action: cancel).accessibilityIdentifier("cancelLayerEdits")
             }
             ToolbarItem(placement: .confirmationAction) {
-                Button("Done") { commit(original, draft, id) }.bold().disabled(photoLoading)
+                Button(addingText ? "Add" : "Done") { commit(original, draft, id) }.bold()
+                    .disabled(photoLoading || (addingText && !draft.layers.contains {
+                        $0.id == id && !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    }))
             }
         }
     }

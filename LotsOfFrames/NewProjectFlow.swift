@@ -9,6 +9,15 @@ struct NewProjectFlow: View {
     let template: () -> Void
     @State private var step = 0
     @FocusState private var naming: Bool
+    private func dimensions(_ item: CanvasFormat) -> String {
+        switch item {
+        case .portrait: "4:5"
+        case .story: "9:16"
+        case .square: "1:1"
+        case .landscape: "4:3"
+        case .wallpaper: "Screen size"
+        }
+    }
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
@@ -28,33 +37,47 @@ struct NewProjectFlow: View {
                         ForEach(CanvasFormat.allCases, id: \.self) { item in
                             Button { format = item } label: {
                                 HStack(spacing: 8) {
-                                    Image(systemName: item == .wallpaper ? "iphone" : item == .square ? "square" : item == .landscape ? "rectangle" : "rectangle.portrait")
-                                    Text(item.rawValue).font(.subheadline.weight(.semibold))
+                                    RoundedRectangle(cornerRadius: 2)
+                                        .stroke(lineWidth: 1.5)
+                                        .frame(width: 19 * min(item.ratio, 1), height: 19 / max(item.ratio, 1))
+                                    VStack(alignment: .leading) {
+                                        Text(item.rawValue).font(.subheadline.weight(.semibold))
+                                        Text(dimensions(item)).font(.caption).foregroundStyle(.secondary)
+                                    }.fixedSize(horizontal: false, vertical: true)
                                     Spacer(minLength: 0)
                                     if format == item { Image(systemName: "checkmark.circle.fill") }
                                 }.padding(14).frame(maxWidth: .infinity, minHeight: 52)
                                     .background(format == item ? StudioDesign.accent.opacity(0.1) : .white, in: RoundedRectangle(cornerRadius: 14))
                                     .overlay(RoundedRectangle(cornerRadius: 14).stroke(format == item ? StudioDesign.accent : .black.opacity(0.08)))
-                            }.buttonStyle(.plain).accessibilityAddTraits(format == item ? .isSelected : [])
+                            }.buttonStyle(.plain).accessibilityLabel(item.rawValue).accessibilityValue(dimensions(item)).accessibilityAddTraits(format == item ? .isSelected : [])
                         }
                     }
-                    CanvasSizePreview(format: format, wallpaper: wallpaper)
-                        .padding(16).background(.white, in: RoundedRectangle(cornerRadius: 20))
+                    if format != .wallpaper {
+                        Text("Exports at \(1800) × \(Int((1800 / format.ratio).rounded())) pixels")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                    }
                     if format == .wallpaper {
                         VStack(alignment: .leading, spacing: 16) {
                             WallpaperControls(size: $wallpaper)
+                            CanvasSizePreview(format: format, wallpaper: wallpaper)
                             NavigationLink { WallpaperSetupHelp().navigationTitle("Wallpaper alignment") } label: { Label("Wallpaper alignment tips", systemImage: "info.circle") }
                         }.padding(16).background(.white, in: RoundedRectangle(cornerRadius: 20))
                     }
                 } else {
+                    Button { naming = false; withAnimation { step = 0 } } label: {
+                        HStack {
+                            Label(format.rawValue, systemImage: "aspectratio")
+                            Spacer()
+                            Text("Change").bold()
+                        }.frame(minHeight: 44)
+                    }.accessibilityLabel("Change canvas").accessibilityValue(format.rawValue)
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("PROJECT NAME").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                        Text("Project name (optional)").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                         TextField("Untitled project", text: $name).focused($naming).submitLabel(.done).onSubmit { naming = false }
                             .padding(14).background(.white, in: RoundedRectangle(cornerRadius: 12))
                     }
                     StudioChoice(title: "Blank canvas", detail: "Add your own photos, text, and stickers.", symbol: "rectangle.badge.plus") { naming = false; blank() }
                     StudioChoice(title: "Choose a template", detail: "Browse layouts with frames ready to fill.", symbol: "square.grid.2x2") { naming = false; template() }
-                    Label(format.rawValue, systemImage: "aspectratio").font(.subheadline).foregroundStyle(.secondary)
                 }
             }.padding(24).frame(maxWidth: 700).frame(maxWidth: .infinity)
         }.background(StudioDesign.workspace).scrollDismissesKeyboard(.interactively)
@@ -64,9 +87,6 @@ struct NewProjectFlow: View {
                 } else if naming {
                     Button("Done naming") { naming = false }.padding().frame(maxWidth: .infinity).background(.regularMaterial)
                 }
-            }
-            .toolbar {
-                if step == 1 { ToolbarItem(placement: .principal) { Button("Change canvas") { withAnimation { step = 0 } } } }
             }
     }
 }

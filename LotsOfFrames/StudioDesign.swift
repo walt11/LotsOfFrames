@@ -20,10 +20,11 @@ struct StudioTool: View {
     let title: String
     let symbol: String
     var active = false
+    @Environment(\.dynamicTypeSize) private var typeSize
     var body: some View {
         VStack(spacing: 5) {
             Image(systemName: symbol).font(.system(size: 21, weight: .medium)).frame(height: 25)
-            Text(title).font(.caption2.weight(.semibold)).lineLimit(1)
+            Text(title).font(.caption.weight(.semibold)).minimumScaleFactor(typeSize.isAccessibilitySize ? 1 : 0.85).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
         }.frame(maxWidth: .infinity).frame(minHeight: 54)
             .foregroundStyle(StudioDesign.accent)
             .background(active ? StudioDesign.accent.opacity(0.09) : .clear, in: RoundedRectangle(cornerRadius: 12))
@@ -39,7 +40,7 @@ struct StudioSearch: View {
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
             TextField(prompt, text: $text).autocorrectionDisabled()
             if !text.isEmpty {
-                Button { text = "" } label: { Image(systemName: "xmark.circle.fill") }.accessibilityLabel("Clear search")
+                Button { text = "" } label: { Image(systemName: "xmark.circle.fill").frame(width: 44, height: 44) }.accessibilityLabel("Clear search")
             }
         }.padding(13).background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14))
     }

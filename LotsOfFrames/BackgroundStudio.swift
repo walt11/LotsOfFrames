@@ -1,6 +1,47 @@
 import SwiftUI
 import PhotosUI
 
+struct BackgroundSession: View {
+    @State var draft: Collage
+    let cancel: () -> Void
+    let apply: (Collage) -> Void
+    @State private var item: PhotosPickerItem?
+    @State private var loading = false
+    @State private var failed = false
+    var body: some View {
+        VStack(spacing: 0) {
+            CanvasView(collage: .constant(draft), selected: .constant(nil), editing: false)
+                .aspectRatio(draft.canvasRatio, contentMode: .fit)
+                .frame(maxHeight: 118).padding(.vertical, 6)
+                .accessibilityElement(children: .ignore).accessibilityLabel("Background preview")
+            BackgroundStudio(collage: $draft, backgroundItem: $item, importing: loading)
+        }
+        .background(StudioDesign.workspace)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) { Button("Cancel", action: cancel) }
+            ToolbarItem(placement: .confirmationAction) {
+                Button("Apply") { apply(draft) }
+                    .disabled(loading || (draft.backdrop == .photo && draft.backgroundPhoto == nil))
+            }
+        }
+        .overlay { if loading { ProgressView("Loading photo…").padding().background(.regularMaterial) } }
+        .task(id: item) {
+            guard let item else { return }
+            loading = true
+            defer { loading = false; self.item = nil }
+            do {
+                guard let raw = try await item.loadTransferable(type: Data.self) else { throw CocoaError(.fileReadCorruptFile) }
+                let data = try await ImagePipeline.load(raw)
+                try Task.checkCancellation()
+                draft.backgroundPhoto = data
+                draft.backgroundCrop = nil
+                draft.backdrop = .photo
+            } catch { if !Task.isCancelled { failed = true } }
+        }
+        .alert("Could not load photo", isPresented: $failed) { Button("OK") {} }
+    }
+}
+
 struct BackgroundStudio: View {
     @Binding var collage: Collage
     @Binding var backgroundItem: PhotosPickerItem?

@@ -106,7 +106,7 @@ struct CollageTemplate: Identifiable {
 }
 
 struct TemplateGallery: View {
-    let apply: (CollageTemplate, WallpaperSize) -> Void
+    let apply: (CollageTemplate, Collage, Bool) -> Void
     var customTemplates: [SavedTemplate] = []
     var deleteCustom: (String) -> Void = { _ in }
     var renameCustom: (String, String) -> Void = { _, _ in }
@@ -128,7 +128,9 @@ struct TemplateGallery: View {
     private var templates: [CollageTemplate] { CollageTemplate.all + customTemplates.map(\.template) }
     @State private var pending: CollageTemplate?
     @State private var collection: TemplateCollection?
-    let hasContent: Bool
+    var current: Collage?
+    var canCopy = false
+    @State private var result = Collage()
     /// Size used for iPhone wallpaper templates, both in previews and when applied.
     var wallpaper: WallpaperSize = .thisDevice
     var targetFormat: CanvasFormat? = nil
@@ -162,6 +164,12 @@ struct TemplateGallery: View {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 145), spacing: 18)], spacing: 22) {
                     ForEach(filtered) { template in
                         Button {
+                            if var draft = current {
+                                draft.applyLayout(template, wallpaper: wallpaperSize)
+                                result = draft
+                            } else {
+                                result = previewCollage(template)
+                            }
                             pending = template
                         } label: {
                             VStack(alignment: .leading, spacing: 8) {
@@ -202,16 +210,27 @@ struct TemplateGallery: View {
             NavigationStack {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 22) {
-                        CanvasView(collage: .constant(previewCollage(template)), selected: .constant(nil), editing: false)
-                            .aspectRatio(previewCollage(template).canvasRatio, contentMode: .fit)
-                            .frame(maxHeight: 350).frame(maxWidth: .infinity)
+                        CanvasView(collage: .constant(result), selected: .constant(nil), editing: false)
+                            .aspectRatio(result.canvasRatio, contentMode: .fit)
+                            .frame(maxHeight: 300).frame(maxWidth: .infinity)
                             .background(StudioDesign.workspace, in: RoundedRectangle(cornerRadius: 18))
                         Text(template.name).font(.title.bold())
-                        Text("\(template.slots.count) photo frames · Every item is editable").foregroundStyle(.secondary)
-                        if hasContent {
-                            Label("This replaces the layout and text. Your existing photos fill the new frames; extra photos stay on the canvas. You can Undo this change.", systemImage: "info.circle").font(.subheadline).foregroundStyle(.secondary)
-                        } else { Text("Tap an empty frame to choose a photo. Change frames, colors, and positions at any time.").foregroundStyle(.secondary) }
-                        Button("Use template") { pending = nil; apply(template, wallpaperSize) }.buttonStyle(StudioPrimaryButton())
+                        Text("\(counted(template.slots.count, "photo frame")) · Every item is editable").foregroundStyle(.secondary)
+                        if let current, current.hasDesign || (canCopy && current.backdrop == .gradient) {
+                            Text(result.layoutSummary(replacing: current, frames: template.slots.count))
+                            if canCopy {
+                                Button("Apply to a copy") { pending = nil; apply(template, result, true) }.buttonStyle(StudioPrimaryButton())
+                            }
+                            Button("Replace layout") { pending = nil; apply(template, result, false) }
+                                .frame(maxWidth: .infinity, minHeight: 44)
+                            Text(canCopy ? "A copy keeps your original project intact. You can undo a replacement." : "You can undo this change.").font(.footnote)
+                        } else {
+                            Text("Choose a photo in each frame or use Add to fill several at once.").foregroundStyle(.secondary)
+                            Button("Use template") {
+                                pending = nil
+                                apply(template, result, false)
+                            }.buttonStyle(StudioPrimaryButton())
+                        }
                     }.padding(24).frame(maxWidth: 650).frame(maxWidth: .infinity)
                 }.navigationTitle("Preview layout").navigationBarTitleDisplayMode(.inline)
                     .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { pending = nil } } }
