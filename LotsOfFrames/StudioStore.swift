@@ -135,6 +135,10 @@ final class Studio: ObservableObject {
                     UIColor.systemTeal.setFill(); context.fill(CGRect(x: 0, y: 0, width: 600, height: 400))
                     UIColor.systemOrange.setFill(); context.fill(CGRect(x: 300, y: 0, width: 300, height: 400))
                 }
+                if ProcessInfo.processInfo.arguments.contains("--grid-fixture") {
+                    collage = CollageTemplate.automaticGrid(count: 24, format: .portrait, wallpaper: WallpaperSize(),
+                                                            spacingPercent: 0).makeCollage()
+                }
                 if let data = image.pngData() { selected = collage.addPhoto(data) }
             }
             return

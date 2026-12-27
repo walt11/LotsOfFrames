@@ -495,11 +495,11 @@ struct RecoveryView: View {
 
 #if targetEnvironment(macCatalyst)
 private extension ProjectsView {
-    func newDesktopProject(_ format: CanvasFormat = .portrait) {
+    func newDesktopProject(_ format: CanvasFormat = .portrait, wallpaper: WallpaperSize? = nil) {
         name = ""
         templates = false
         canvasFormat = format
-        wallpaperSize = .thisDevice
+        wallpaperSize = wallpaper ?? .thisDevice
         creating = true
     }
 
@@ -563,7 +563,11 @@ private extension ProjectsView {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 18) {
                             if search.isEmpty && !selecting {
-                                Text("Start a project").font(.title3.bold())
+                                HStack {
+                                    Text("Start a project").font(.title3.bold())
+                                    Spacer()
+                                    PhoneWallpaperMenu { newDesktopProject(.wallpaper, wallpaper: $0) }
+                                }
                                 HStack(spacing: 12) {
                                     ForEach(CanvasFormat.allCases, id: \.self) { format in
                                         formatCard(format)

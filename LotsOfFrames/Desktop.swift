@@ -115,8 +115,67 @@ struct DeskSearch: View {
     }
 }
 
+struct PhoneWallpaperPreset: Identifiable {
+    let name: String
+    let size: WallpaperSize
+    var id: String { "\(size.width)x\(size.height)" }
+
+    init(_ name: String, _ width: Int, _ height: Int) {
+        self.name = name
+        size = WallpaperSize(width: width, height: height)
+    }
+
+    static let iPhones: [Self] = [
+        .init("iPhone 17 / 17 Pro / 16 Pro", 1206, 2622),
+        .init("iPhone 17 Pro Max / 16 Pro Max", 1320, 2868),
+        .init("iPhone Air", 1260, 2736),
+        .init("iPhone 16 / 15 / 15 Pro / 14 Pro", 1179, 2556),
+        .init("iPhone 16 Plus / 15 Plus / 15 Pro Max / 14 Pro Max", 1290, 2796),
+        .init("iPhone 16e / 14 / 13 / 12", 1170, 2532),
+        .init("iPhone 14 Plus / 13 Pro Max / 12 Pro Max", 1284, 2778),
+        .init("iPhone 13 mini / 12 mini", 1080, 2340),
+        .init("iPhone SE (2nd and 3rd generation)", 750, 1334)
+    ]
+    static let otherPhones: [Self] = [
+        .init("Full HD", 1080, 1920),
+        .init("Full HD+", 1080, 2400),
+        .init("QHD+", 1440, 3200)
+    ]
+}
+
+struct PhoneWallpaperMenu: View {
+    var selected: WallpaperSize?
+    let choose: (WallpaperSize) -> Void
+
+    private func choices(_ presets: [PhoneWallpaperPreset]) -> some View {
+        ForEach(presets) { preset in
+            Button { choose(preset.size) } label: {
+                let label = "\(preset.name)  ·  \(Desk.pixels(preset.size.size))"
+                if preset.size == selected {
+                    Label(label, systemImage: "checkmark")
+                } else {
+                    Text(label)
+                }
+            }
+        }
+    }
+
+    var body: some View {
+        Menu {
+            Section("iPhone") { choices(PhoneWallpaperPreset.iPhones) }
+            Section("Other phones") { choices(PhoneWallpaperPreset.otherPhones) }
+        } label: {
+            HStack(spacing: 8) {
+                Label("Phone wallpaper", systemImage: "iphone")
+                Image(systemName: "chevron.down").font(.caption)
+            }.font(Desk.label).foregroundStyle(StudioDesign.accent).padding(.vertical, 6)
+        }.help("Choose a phone’s wallpaper dimensions").accessibilityIdentifier("phoneWallpaper")
+    }
+}
+
 struct DeskFormatPicker: View {
     @Binding var format: CanvasFormat
+    let wallpaper: WallpaperSize
     var body: some View {
         ForEach(CanvasFormat.allCases, id: \.self) { item in
             Button {
@@ -140,7 +199,7 @@ struct DeskFormatPicker: View {
         case .square: "1:1"
         case .landscape: "4:3"
         case .story: "9:16"
-        case .wallpaper: "Custom"
+        case .wallpaper: format == .wallpaper ? Desk.pixels(wallpaper.size) : "Custom"
         }
     }
 }
@@ -163,7 +222,11 @@ struct DesktopSetup: View {
                         Desk.heading("Project name")
                         TextField("Untitled project", text: $name).textFieldStyle(.roundedBorder).padding(.bottom, 16)
                         Desk.heading("Canvas")
-                        DeskFormatPicker(format: $format)
+                        DeskFormatPicker(format: $format, wallpaper: wallpaper)
+                        PhoneWallpaperMenu(selected: format == .wallpaper ? wallpaper : nil) { size in
+                            wallpaper = size
+                            format = .wallpaper
+                        }
                         if format == .wallpaper {
                             WallpaperControls(size: $wallpaper)
                             NavigationLink("Wallpaper alignment tips") { WallpaperSetupHelp() }

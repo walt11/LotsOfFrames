@@ -287,7 +287,7 @@ struct TemplateGallery: View {
 
 }
 
-private struct TemplatePreviewSheet: View {
+struct TemplatePreviewSheet: View {
     @State var template: CollageTemplate
     @State var result: Collage
     let buildingGrid: Bool
@@ -297,21 +297,28 @@ private struct TemplatePreviewSheet: View {
     let apply: (CollageTemplate, Collage, Bool) -> Void
     let cancel: () -> Void
 
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @State private var orientation = CollageTemplate.GridOrientation.auto
+    @State private var spacing = 1.4
+
+    private func rebuildGrid(count: Int) {
+        let size = result.wallpaper ?? WallpaperSize()
+        let grid = CollageTemplate.automaticGrid(count: count, format: result.format, wallpaper: size,
+                                                  orientation: orientation, spacingPercent: spacing)
+        template = grid
+        var draft = current ?? grid.makeCollage(wallpaper: size)
+        if current != nil { draft.applyLayout(grid, wallpaper: size) }
+        // Keep image cache keys stable while moving either slider.
+        for index in 0..<min(result.layers.count, draft.layers.count) {
+            draft.layers[index].id = result.layers[index].id
+        }
+        result = draft
+    }
+
     private var gridControls: some View {
         let minimum = max(1, current?.photoCount ?? 0)
         let maximum = max(100, minimum)
-        let count = Binding<Int>(get: { template.slots.count }, set: { value in
-            let size = result.wallpaper ?? WallpaperSize()
-            let grid = CollageTemplate.automaticGrid(count: value, format: result.format, wallpaper: size)
-            template = grid
-            var draft = current ?? grid.makeCollage(wallpaper: size)
-            if current != nil { draft.applyLayout(grid, wallpaper: size) }
-            // The photo order is stable, so slider changes can reuse the decoded images.
-            for index in 0..<min(result.layers.count, draft.layers.count) {
-                draft.layers[index].id = result.layers[index].id
-            }
-            result = draft
-        })
+        let count = Binding<Int>(get: { template.slots.count }, set: { rebuildGrid(count: $0) })
         return VStack(alignment: .leading, spacing: 12) {
             Stepper(counted(count.wrappedValue, "photo"), value: count, in: minimum...maximum)
                 .font(.title2.bold())
@@ -320,6 +327,23 @@ private struct TemplatePreviewSheet: View {
                        in: Double(minimum)...Double(maximum), step: 1)
                     .accessibilityLabel("Number of photos")
             }
+            Text("Frame orientation").font(.headline)
+            Picker("Frame orientation", selection: $orientation) {
+                ForEach(CollageTemplate.GridOrientation.allCases, id: \.self) { choice in
+                    Text(choice.rawValue).tag(choice)
+                }
+            }.pickerStyle(.segmented).labelsHidden()
+                .onChange(of: orientation) { _, _ in rebuildGrid(count: template.slots.count) }
+            HStack {
+                Text("Spacing").font(.headline)
+                Spacer()
+                Text(spacing / 100, format: .percent.precision(.fractionLength(1))).monospacedDigit()
+                Button("Reset") { spacing = 1.4 }.disabled(spacing == 1.4)
+            }
+            Slider(value: $spacing, in: 0...4, step: 0.1)
+                .accessibilityLabel("Frame spacing")
+                .accessibilityValue(Text(spacing / 100, format: .percent.precision(.fractionLength(1))))
+                .onChange(of: spacing) { _, _ in rebuildGrid(count: template.slots.count) }
             if minimum > 1 {
                 Text("The grid includes all \(minimum) photos in this project.").font(.footnote).foregroundStyle(.secondary)
             }
@@ -377,16 +401,24 @@ private struct TemplatePreviewSheet: View {
                     ScrollView { layoutControls }.frame(width: 395)
                 }
                 #else
-                ScrollView {
-                    VStack(spacing: 0) {
+                VStack(spacing: 0) {
+                    if buildingGrid {
                         CanvasView(collage: .constant(result), selected: .constant(nil), editing: false)
                             .aspectRatio(result.canvasRatio, contentMode: .fit)
-                            .frame(maxHeight: 300).frame(maxWidth: .infinity)
-                            .background(StudioDesign.workspace, in: RoundedRectangle(cornerRadius: 18))
-                            .padding(.horizontal, 24).padding(.top, 24)
+                            .frame(maxHeight: verticalSizeClass == .compact ? 96 : 216).frame(maxWidth: .infinity)
+                            .padding(10).background(StudioDesign.workspace)
+                    }
+                    ScrollView {
+                        if !buildingGrid {
+                            CanvasView(collage: .constant(result), selected: .constant(nil), editing: false)
+                                .aspectRatio(result.canvasRatio, contentMode: .fit)
+                                .frame(maxHeight: 300).frame(maxWidth: .infinity)
+                                .background(StudioDesign.workspace, in: RoundedRectangle(cornerRadius: 18))
+                                .padding(.horizontal, 24).padding(.top, 24)
+                        }
                         layoutControls
-                    }.frame(maxWidth: 650).frame(maxWidth: .infinity)
-                }
+                    }
+                }.frame(maxWidth: 650).frame(maxWidth: .infinity)
                 #endif
             }.navigationTitle(buildingGrid ? "Build a grid" : "Preview layout").navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { cancel() } } }

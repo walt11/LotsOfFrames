@@ -84,6 +84,13 @@ final class LotsOfFramesUITests: XCTestCase {
         app.buttons["buildGrid"].tap()
         app.steppers.firstMatch.buttons["Increment"].tap()
         XCTAssertTrue(app.sliders["Number of photos"].exists)
+        app.segmentedControls.buttons["Portrait"].tap()
+        app.sliders["Frame spacing"].adjust(toNormalizedSliderPosition: 0.75)
+        XCTAssertTrue(app.buttons["Reset"].isEnabled)
+        attach(app, "GridPortrait")
+        app.segmentedControls.buttons["Landscape"].tap()
+        app.buttons["Reset"].tap()
+        XCTAssertFalse(app.buttons["Reset"].isEnabled)
         attach(app, "GridBuilder")
         app.buttons["Use grid"].tap()
         XCTAssertTrue(app.navigationBars["Templates"].waitForNonExistence(timeout: 15))
@@ -292,7 +299,7 @@ final class LotsOfFramesUITests: XCTestCase {
         openEditor(app, photo)
         XCTAssertTrue(app.buttons["frame-None"].waitForExistence(timeout: 3))
         XCTAssertTrue(app.descendants(matching: .any)["selectedLayerDetail"].exists)
-        XCTAssertTrue(app.staticTexts["Collage"].exists)
+        XCTAssertTrue(app.segmentedControls.buttons["Collage"].exists)
         XCTAssertLessThan(app.buttons["inspectorFrame"].frame.minX, app.buttons["inspectorLayout"].frame.minX)
         // Cancel sits on the leading side, Done on the trailing side.
         XCTAssertLessThan(app.buttons["cancelLayerEdits"].frame.midX, app.buttons["Done"].frame.midX)
@@ -300,6 +307,7 @@ final class LotsOfFramesUITests: XCTestCase {
         app.buttons["inspectorLayout"].tap()
         app.sliders["Photo size"].adjust(toNormalizedSliderPosition: 0.8)
         app.buttons["cancelLayerEdits"].tap()
+        XCTAssertTrue(app.navigationBars["Edit layer"].waitForNonExistence(timeout: 5))
         XCTAssertEqual(photo.value as? String, original)
         openEditor(app, photo)
         XCTAssertTrue(app.buttons["frame-Solid"].isSelected)
@@ -330,6 +338,28 @@ final class LotsOfFramesUITests: XCTestCase {
         app.buttons["cancelLayerEdits"].tap()
         XCTAssertFalse(app.buttons["Summer memories"].exists)
     }
+    func testSmallGridSelectionFitsFrame() {
+        let app = launch(["--uitesting", "--photo-fixture", "--grid-fixture"])
+        let photo = app.buttons["Photo layer"]
+        XCTAssertTrue(photo.waitForExistence(timeout: 8))
+        let resize = element(app, label: "Resize selected layer")
+        XCTAssertTrue(resize.waitForExistence(timeout: 3))
+        attach(app, "GridSelection")
+        for label in ["Edit selected layer", "Rotate selected layer", "Resize selected layer"] {
+            let handle = element(app, label: label)
+            XCTAssertTrue(handle.exists)
+            XCTAssertTrue(photo.frame.insetBy(dx: -1, dy: -1).contains(handle.frame), label)
+        }
+        let neighbor = app.buttons.matching(identifier: "Choose photo for empty frame").firstMatch
+        XCTAssertTrue(neighbor.isHittable)
+        XCTAssertFalse(neighbor.frame.intersects(photo.frame.insetBy(dx: 1, dy: 1)))
+        let original = photo.value as? String
+        let start = resize.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        start.press(forDuration: 0.2, thenDragTo: start.withOffset(CGVector(dx: -8, dy: -8)))
+        XCTAssertNotEqual(photo.value as? String, original)
+        XCTAssertEqual(position(photo.value), position(original))
+    }
+
     func testDirectManipulationAndUndo() {
         let app = launch(["--uitesting", "--photo-fixture"])
         let photo = app.buttons["Photo layer"]
@@ -631,6 +661,15 @@ final class LotsOfFramesUITests: XCTestCase {
             XCTAssertLessThanOrEqual(preview.frame.maxY, app.buttons["inspectorLayout"].frame.minY + 1, file: file, line: line)
         }
         assertPreviewVisible()
+        let normalHeight = preview.frame.height
+        XCTAssertGreaterThan(normalHeight, app.frame.height * 0.25)
+        attach(app, "ItemPreview")
+        app.buttons["Expand preview"].tap()
+        XCTAssertTrue(app.buttons["Restore controls"].waitForExistence(timeout: 3))
+        XCTAssertGreaterThan(preview.frame.height, normalHeight * 1.5)
+        app.segmentedControls.buttons["Collage"].tap()
+        attach(app, "ExpandedCollage")
+        app.buttons["Restore controls"].tap()
         app.buttons["inspectorLayout"].tap()
         app.sliders["Photo size"].adjust(toNormalizedSliderPosition: 0.5)
         app.collectionViews.firstMatch.swipeUp()

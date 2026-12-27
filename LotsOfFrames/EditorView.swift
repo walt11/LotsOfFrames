@@ -548,7 +548,8 @@ struct EditorView: View {
         Group {
             Desk.heading("Size")
             VStack(spacing: 3) {
-                DeskFormatPicker(format: canvasFormat)
+                DeskFormatPicker(format: canvasFormat, wallpaper: canvasWallpaper.wrappedValue)
+                phoneWallpaperMenu
             }
             if studio.collage.format == .wallpaper {
                 Button("Customize dimensions…") { sheet = .canvas }.font(Desk.label)
@@ -986,10 +987,20 @@ struct EditorView: View {
             studio.replaceCanvas(coalescing: true) { $0.changeCanvas(to: .wallpaper, wallpaper: size) }
         })
     }
+    #if targetEnvironment(macCatalyst)
+    private var phoneWallpaperMenu: some View {
+        PhoneWallpaperMenu(selected: studio.collage.format == .wallpaper ? studio.collage.wallpaper : nil) { size in
+            studio.replaceCanvas { $0.changeCanvas(to: .wallpaper, wallpaper: size) }
+        }
+    }
+    #endif
     private var canvasPanel: some View {
         Form {
             Section("Canvas size") {
                 Picker("Canvas", selection: canvasFormat) { ForEach(CanvasFormat.allCases, id: \.self) { Text($0.rawValue).tag($0) } }
+                #if targetEnvironment(macCatalyst)
+                phoneWallpaperMenu
+                #endif
                 if studio.collage.format == .wallpaper { WallpaperControls(size: canvasWallpaper) }
                 CanvasSizePreview(format: studio.collage.format, wallpaper: studio.collage.wallpaper ?? .thisDevice)
             }

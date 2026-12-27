@@ -167,11 +167,59 @@ extension CollageTemplate {
 }
 
 extension CollageTemplate {
-    /// Prefer nearly square photos. For uneven counts, distribute the extra
-    /// photos among the first rows and expand the shorter rows to full width.
-    static func automaticGrid(count: Int, format: CanvasFormat, wallpaper: WallpaperSize) -> Self {
+    enum GridOrientation: String, CaseIterable {
+        case auto = "Auto", portrait = "Portrait", landscape = "Landscape"
+
+        var aspect: Double? {
+            switch self {
+            case .auto: nil
+            case .portrait: 3.0 / 4.0
+            case .landscape: 4.0 / 3.0
+            }
+        }
+    }
+
+    /// Work in units of canvas height so horizontal and vertical gaps match in pixels.
+    static func automaticGrid(count: Int, format: CanvasFormat, wallpaper: WallpaperSize,
+                              orientation: GridOrientation = .auto, spacingPercent: Double = 1.4) -> Self {
         precondition(count > 0)
         let ratio = format == .wallpaper ? wallpaper.ratio : format.ratio
+        // Existing projects may exceed the builder's 100-photo limit.
+        let limit = 0.8 / (ceil(sqrt(Double(count))) + 1)
+        let gap = min(limit, min(4, max(0, spacingPercent)) / 100) * min(1, ratio)
+        let slots: [TemplateSlot]
+        if let aspect = orientation.aspect {
+            slots = fixedAspectGrid(count: count, ratio: ratio, aspect: aspect, gap: gap)
+        } else {
+            slots = balancedGrid(count: count, ratio: ratio, gap: gap)
+        }
+        return Self(id: "grid-builder-\(count)", name: "\(count)-Photo Grid", format: format,
+                    slots: slots, background: .white, ink: .white, collection: .clean,
+                    emptyFrameColor: Paint(0.52, 0.61, 0.67))
+    }
+
+    /// Size the largest uniform frames that fit, centering any shorter final row.
+    private static func fixedAspectGrid(count: Int, ratio: Double, aspect: Double, gap: Double) -> [TemplateSlot] {
+        var best = (columns: 1, rows: count, height: 0.0)
+        for columns in 1...count {
+            let rows = (count + columns - 1) / columns
+            let width = (ratio - gap) / Double(columns) - gap
+            let height = min(width / aspect, (1 - gap) / Double(rows) - gap)
+            if height > best.height { best = (columns, rows, height) }
+        }
+        let width = best.height * aspect
+        return (0..<count).map { index in
+            let row = index / best.columns
+            let columns = min(best.columns, count - row * best.columns)
+            let x = Double(index % best.columns) - Double(columns - 1) / 2
+            let y = Double(row) - Double(best.rows - 1) / 2
+            return TemplateSlot(x: 0.5 + x * (width + gap) / ratio, y: 0.5 + y * (best.height + gap),
+                                width: width / ratio, height: best.height, style: .none, borderWidth: 0)
+        }
+    }
+
+    /// Auto expands shorter rows to fill the available space.
+    private static func balancedGrid(count: Int, ratio: Double, gap: Double) -> [TemplateSlot] {
         func score(_ rows: Int) -> Double {
             let columns = count / rows
             let extra = count % rows
@@ -185,8 +233,7 @@ extension CollageTemplate {
         }
         let rows = (1...count).min { score($0) < score($1) } ?? 1
         let maxColumns = (count + rows - 1) / rows
-        // Keep gutters equal in pixels and small enough for dense grids.
-        let gap = min(0.014 * min(ratio, 1), 0.14 / Double(rows), 0.14 * ratio / Double(maxColumns))
+        let gap = min(gap, 0.8 / Double(rows + 1), 0.8 * ratio / Double(maxColumns + 1))
         let dx = gap / ratio
         let h = (1 - gap) / Double(rows) - gap
         var slots: [TemplateSlot] = []
@@ -199,8 +246,6 @@ extension CollageTemplate {
                                           width: w, height: h, style: .none, borderWidth: 0))
             }
         }
-        return Self(id: "grid-builder-\(count)", name: "\(count)-Photo Grid", format: format,
-                    slots: slots, background: .white, ink: .white, collection: .clean,
-                    emptyFrameColor: Paint(0.52, 0.61, 0.67))
+        return slots
     }
 }

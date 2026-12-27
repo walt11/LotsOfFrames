@@ -10,6 +10,8 @@ struct LayerInspector: View {
     @State private var replacement: PhotosPickerItem?
     @State private var loadingPhoto = false
     @AppStorage("inspectorPreviewExpanded") private var previewExpanded = true
+    @State private var showCollage = false
+    @State private var enlarged = false
     @State private var photoError: String?
     private enum Tab: String, CaseIterable { case border = "Frame", object = "Sticker", layout = "Layout", crop = "Crop", text = "Text", arrange = "Arrange" }
     let bringForward: () -> Void
@@ -17,23 +19,37 @@ struct LayerInspector: View {
     let delete: () -> Void
     var body: some View {
         GeometryReader { geometry in
-            if geometry.size.width > 700 && geometry.size.width > geometry.size.height {
-                HStack(spacing: 0) {
-                    if previewExpanded { preview.frame(width: geometry.size.width * 0.40) }
-                    settings
+            let size = geometry.size
+            let wide = size.width >= 680 && size.width > size.height
+            let layout = wide ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
+            let controlsWidth = min(410, max(340, size.width * 0.39))
+            let previewHeight = min(size.height * 0.45, max(100, size.height - 270))
+            layout {
+                if previewExpanded {
+                    VStack(spacing: 0) {
+                        previewToolbar
+                        preview
+                    }
+                    .frame(height: wide || enlarged ? nil : previewHeight)
+                    .frame(maxWidth: .infinity, maxHeight: wide || enlarged ? .infinity : nil)
+                    Divider()
                 }
-            } else {
                 VStack(spacing: 0) {
-                    if previewExpanded { preview.frame(height: max(100, geometry.size.height * 0.30)) }
+                    if !previewExpanded {
+                        Button { previewExpanded = true } label: {
+                            Label("Show previews", systemImage: "eye").frame(maxWidth: .infinity, minHeight: 40)
+                        }
+                    }
                     settings
                 }
+                .frame(width: wide && previewExpanded ? controlsWidth : nil)
+                .frame(width: enlarged ? 0 : nil, height: enlarged ? 0 : nil)
+                .clipped().opacity(enlarged ? 0 : 1)
+                .allowsHitTesting(!enlarged).accessibilityHidden(enlarged)
             }
         }
-        .safeAreaInset(edge: .top, spacing: 0) {
-            Button { previewExpanded.toggle() } label: {
-                Label(previewExpanded ? "Hide previews" : "Show previews", systemImage: previewExpanded ? "chevron.up" : "chevron.down")
-                    .font(.caption).frame(maxWidth: .infinity).frame(height: 32)
-            }
+        .onChange(of: tab) { _, newTab in
+            showCollage = newTab == .layout || newTab == .arrange
         }
         .background(StudioDesign.workspace)
         .onAppear { tab = layer.object != nil ? .object : layer.isPhoto ? .border : .text }
@@ -59,55 +75,68 @@ struct LayerInspector: View {
             Button("OK") { photoError = nil }
         } message: { Text(photoError ?? "") }
     }
-    #if targetEnvironment(macCatalyst)
+    private var previewToolbar: some View {
+        HStack(spacing: 6) {
+            if !enlarged {
+                Button {
+                    previewExpanded = false
+                } label: {
+                    Image(systemName: "eye.slash").frame(width: 44, height: 44)
+                }.accessibilityLabel("Hide previews")
+            }
+            Spacer(minLength: 0)
+            Picker("Preview", selection: $showCollage) {
+                Text("Item").tag(false)
+                Text("Collage").tag(true)
+            }.pickerStyle(.segmented).labelsHidden().frame(maxWidth: 240)
+            Spacer(minLength: 0)
+            Button {
+                typing = false
+                enlarged.toggle()
+            } label: {
+                Image(systemName: enlarged ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                    .frame(width: 44, height: 44)
+            }.accessibilityLabel(enlarged ? "Restore controls" : "Expand preview")
+        }.buttonStyle(.plain).padding(.horizontal, 8)
+    }
+
     private var detailSurface: Color {
         let ink = layer.textColor
         let brightness = 0.2126 * ink.red + 0.7152 * ink.green + 0.0722 * ink.blue
-        return layer.isText && brightness > 0.6 ? Desk.ink : .white
+        return !layer.isPhoto && brightness > 0.6 ? Color(white: 0.17) : Color(white: 0.97)
     }
-    #endif
+
     private var preview: some View {
-        GeometryReader { geometry in
-            #if targetEnvironment(macCatalyst)
-            let panes = AnyLayout(VStackLayout(spacing: 14))
-            let paneWidth = max(1, geometry.size.width - 32)
-            let paneHeight = max(1, (geometry.size.height - 104) / 2)
-            #else
-            let paneWidth = max(1, (geometry.size.width - 44) / 2)
-            let paneHeight = max(1, geometry.size.height - 52)
-            let panes = AnyLayout(HStackLayout(alignment: .top, spacing: 12))
-            #endif
-            panes {
-                VStack(spacing: 8) {
-                    CanvasView(collage: .constant(collage), selected: .constant(nil), editing: false, focusedLayer: layer.id)
-                        .frame(width: min(paneWidth, paneHeight * collage.canvasRatio))
-                        .frame(width: paneWidth, height: paneHeight)
-                    Text("Collage").font(.caption).foregroundStyle(.secondary)
-                }
-                VStack(spacing: 8) {
-                    Group {
-                        if tab == .crop, let image = DecodedImages.image(layer.photo, key: layer.id.uuidString) {
-                            PhotoCropPreview(image: image, crop: Binding(get: { layer.crop ?? PhotoCrop() }, set: { layer.crop = $0 }),
-                                oval: layer.borderStyle == .beadedOval, previewWidth: max(1, paneWidth - 16), previewHeight: max(1, paneHeight - 16))
-                        } else {
-                            LayerDetailPreview(layer: layer, canvasRatio: collage.canvasRatio)
-                        }
+        ZStack {
+            if showCollage {
+                CanvasView(collage: .constant(collage), selected: .constant(nil), editing: false, focusedLayer: layer.id)
+                    .allowsHitTesting(false)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("Collage preview")
+                    .shadow(color: .black.opacity(0.12), radius: 5, y: 2)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                Group {
+                    if tab == .crop, let image = DecodedImages.image(layer.photo, key: layer.id.uuidString) {
+                        VStack(spacing: 4) {
+                            GeometryReader { proxy in
+                                PhotoCropPreview(image: image, crop: Binding(get: { layer.crop ?? PhotoCrop() }, set: { layer.crop = $0 }),
+                                    oval: layer.borderStyle == .beadedOval, previewWidth: proxy.size.width,
+                                    previewHeight: proxy.size.height)
+                                    .frame(maxHeight: .infinity)
+                            }
+                            Text("Drag to crop · Use Zoom to resize").font(.caption).foregroundStyle(.secondary)
+                        }.padding(8)
+                    } else {
+                        LayerDetailPreview(layer: layer, canvasRatio: collage.canvasRatio)
                     }
-                    .frame(width: paneWidth, height: paneHeight)
-                    #if targetEnvironment(macCatalyst)
-                    .background(detailSurface, in: RoundedRectangle(cornerRadius: 10))
-                    #else
-                    .background(Color(.systemGray5), in: RoundedRectangle(cornerRadius: 16))
-                    #endif
-                    .clipped()
-                    .accessibilityIdentifier("selectedLayerDetail")
-                    Text(tab == .crop ? "Drag to crop · Use Zoom to resize" : "Detail · upright")
-                        .font(.caption).foregroundStyle(.secondary)
                 }
+                .background(detailSurface)
+                .clipShape(RoundedRectangle(cornerRadius: 12))
+                .accessibilityIdentifier("selectedLayerDetail")
             }
-            .padding(.horizontal, 16).padding(.top, 12)
-            .frame(width: geometry.size.width, height: geometry.size.height)
         }
+        .padding(.horizontal, 12).padding(.bottom, 10)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("pinnedPreview")
     }
@@ -386,7 +415,7 @@ struct LayerDetailPreview: View {
                             max(1, geometry.size.height - 12) / max(1, naturalSize.height))
             LayerView(layer: .constant(upright), canvas: CGSize(width: 1000, height: 1000 / canvasRatio), selected: false, editing: false, select: {})
                 .fixedSize()
-                .padding(32)
+                .padding(layer.photoAccent == nil ? 0 : 32)
                 .onGeometryChange(for: CGSize.self) { $0.size } action: { naturalSize = $0 }
                 .scaleEffect(scale)
                 .frame(width: geometry.size.width, height: geometry.size.height)

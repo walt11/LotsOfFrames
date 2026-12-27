@@ -61,7 +61,11 @@ struct WallpaperControls: View {
     private enum Dimension: Hashable { case width, height }
     @FocusState private var focusedDimension: Dimension?
     var body: some View {
+        #if targetEnvironment(macCatalyst)
+        Button("Use this Mac’s display", systemImage: "display") { focusedDimension = nil; size = .thisDevice }
+        #else
         Button("Use this device’s screen", systemImage: "iphone") { focusedDimension = nil; size = .thisDevice }
+        #endif
         HStack {
             Text("Width (pixels)")
             TextField("Width", value: $size.width, format: .number.grouping(.never))

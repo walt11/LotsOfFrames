@@ -526,6 +526,62 @@ final class LotsOfFramesTests: XCTestCase {
         XCTAssertEqual(old.uiImage?.renderedPixels(), solid.uiImage?.renderedPixels())
     }
 
+    func testGridPreservesPhotosAndFrameShapeAfterSaving() throws {
+        let photos = (1...7).map { Data([UInt8($0)]) }
+        let size = WallpaperSize(width: 1206, height: 2622)
+        var project = CollageTemplate.booksRead.makeCollage(photos: photos)
+        project.changeCanvas(to: .wallpaper, wallpaper: size)
+        let grid = CollageTemplate.automaticGrid(count: photos.count, format: .wallpaper, wallpaper: size,
+                                                 orientation: .landscape, spacingPercent: 3)
+        project.applyLayout(grid, wallpaper: size)
+        let saved = try JSONDecoder().decode(Collage.self, from: JSONEncoder().encode(project))
+        XCTAssertEqual(saved.layers.compactMap(\.photo), photos)
+        XCTAssertEqual(saved.exportSize, size.size)
+        for (layer, slot) in zip(saved.layers, grid.slots) {
+            XCTAssertEqual(layer.x, slot.x)
+            XCTAssertEqual(layer.y, slot.y)
+            XCTAssertEqual(layer.width, slot.width)
+            XCTAssertEqual(try XCTUnwrap(layer.crop?.fixedRatio), 4.0 / 3, accuracy: 1e-8)
+        }
+    }
+
+    func testGridOrientationAndSpacing() {
+        let size = WallpaperSize(width: 1170, height: 2532)
+        for format in CanvasFormat.allCases {
+            let ratio = format == .wallpaper ? size.ratio : format.ratio
+            for orientation in CollageTemplate.GridOrientation.allCases {
+                for spacing in [0.0, 1.4, 4.0] {
+                    let gap = spacing / 100 * min(1, ratio)
+                    for count in [1, 2, 7, 12, 37, 99, 100] {
+                        let grid = CollageTemplate.automaticGrid(count: count, format: format, wallpaper: size,
+                                                                 orientation: orientation, spacingPercent: spacing)
+                        XCTAssertEqual(grid.slots.count, count)
+                        let rows = Dictionary(grouping: grid.slots, by: \.y)
+                        var bottom: Double?
+                        for y in rows.keys.sorted() {
+                            let row = rows[y]!
+                            XCTAssertEqual(row.first!.x + row.last!.x, 1, accuracy: 1e-8)
+                            if let bottom { XCTAssertEqual(y - row[0].height / 2 - bottom, gap, accuracy: 1e-8) }
+                            bottom = y + row[0].height / 2
+                            var right: Double?
+                            for slot in row {
+                                XCTAssertGreaterThan(slot.width, 0)
+                                XCTAssertGreaterThan(slot.height, 0)
+                                XCTAssertLessThanOrEqual(abs(slot.x - 0.5) + slot.width / 2, 0.50000001)
+                                XCTAssertLessThanOrEqual(abs(y - 0.5) + slot.height / 2, 0.50000001)
+                                if let aspect = orientation.aspect {
+                                    XCTAssertEqual(slot.width * ratio / slot.height, aspect, accuracy: 1e-8)
+                                }
+                                if let right { XCTAssertEqual((slot.x - slot.width / 2 - right) * ratio, gap, accuracy: 1e-8) }
+                                right = slot.x + slot.width / 2
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     func testGridBuilderFitsEveryPhotoCount() {
         let size = WallpaperSize(width: 1170, height: 2532)
         for format in CanvasFormat.allCases {
@@ -1035,7 +1091,26 @@ final class ReviewRegressionTests: XCTestCase {
 
 #if targetEnvironment(macCatalyst)
 final class DesktopTests: XCTestCase {
+    func testPhoneWallpaperExports() {
+        let presets = PhoneWallpaperPreset.iPhones + PhoneWallpaperPreset.otherPhones
+        XCTAssertEqual(Set(presets.map(\.id)).count, presets.count)
+        var collage = CollageTemplate.booksRead.makeCollage()
+        for preset in presets {
+            collage.changeCanvas(to: .wallpaper, wallpaper: preset.size)
+            XCTAssertEqual(collage.exportSize, preset.size.size)
+        }
+    }
+
     @MainActor func testDesktopLibraryAndSetup() async throws {
+        let size = PhoneWallpaperPreset.iPhones[0].size
+        let grid = CollageTemplate.automaticGrid(count: 7, format: .wallpaper, wallpaper: size)
+        try await capture(TemplatePreviewSheet(template: grid, result: grid.makeCollage(wallpaper: size),
+                                               buildingGrid: true, current: nil, canCopy: false,
+                                               apply: { _, _, _ in }, cancel: {}).frame(width: 875, height: 600),
+                          name: "DesktopGrid")
+        try await capture(DesktopSetup(name: .constant(""), format: .constant(.wallpaper),
+                                       wallpaper: .constant(size), blank: {}, template: {})
+            .frame(width: 740, height: 500), name: "DesktopPhone")
         try await capture(ProjectsView(), name: "DesktopLibrary")
         let journal = CollageTemplate.booksRead.makeCollage()
         let editor = Studio()
@@ -1049,6 +1124,14 @@ final class DesktopTests: XCTestCase {
                                 commit: { _, _, _ in }, cancel: {}).navigationTitle("Edit layer")
                 .navigationBarTitleDisplayMode(.inline)
         }.frame(width: 980, height: 680), name: "DesktopDetails")
+        let art = ImageRenderer(content: CanvasView(collage: .constant(journal), selected: .constant(nil),
+                                                    editing: false).frame(width: 540, height: 960))
+        var sample = Collage()
+        let photoID = try XCTUnwrap(sample.addPhoto(try XCTUnwrap(art.uiImage?.pngData())))
+        try await capture(NavigationStack {
+            LayerEditingSession(collage: sample, id: photoID, commit: { _, _, _ in }, cancel: {})
+                .navigationTitle("Edit layer").navigationBarTitleDisplayMode(.inline)
+        }.frame(width: 980, height: 710), name: "DesktopPhotoPreview")
         try await capture(DesktopSetup(name: .constant(""), format: .constant(.portrait),
                                        wallpaper: .constant(.thisDevice), blank: {}, template: {})
             .frame(width: 740, height: 500), name: "DesktopSetup")
