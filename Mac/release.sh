@@ -6,7 +6,7 @@ app=LotsOfFrames.app
 plist="$app/Contents/Info.plist"
 read_key() { plutil -extract "$1" raw -o - "$plist"; }
 account=com.walt.LotsOfFrames.mac
-repo=walt11/lotsofframes-support
+repo=walt11/LotsOfFrames
 version=$(read_key CFBundleShortVersionString)
 build=$(read_key CFBundleVersion)
 tag="mac-$version-$build"
@@ -56,7 +56,7 @@ XML
         swift ../../Mac/verify.swift "$plist" appcast.xml "$zip"
         shasum -a 256 "$zip"
         if [[ "$1" == publish ]]; then
-            gh release create "$tag" --repo "$repo" "$zip" appcast.xml --latest \
+            gh release create "$tag" --repo "$repo" --target "$(git rev-parse HEAD)" "$zip" appcast.xml --latest \
                 --title "LotsOfFrames for Mac $version ($build)" \
                 --notes "Requires macOS 14 or later on Apple silicon or Intel. Download $zip, extract the app, and move it to Applications. Choose LotsOfFrames → Check for Updates… for future releases."
         fi

@@ -11,7 +11,7 @@
 	<key>SUEnableInstallerLauncherService</key>
 	<true/>
 	<key>SUFeedURL</key>
-	<string>https://github.com/walt11/lotsofframes-support/releases/latest/download/appcast.xml</string>
+	<string>https://github.com/walt11/LotsOfFrames/releases/latest/download/appcast.xml</string>
 	<key>SUPublicEDKey</key>
 	<string>DDnR/zKqUwdsiXEw20kpeQ2TpOAYl4C8YDO7DEZF5rc=</string>
 	<key>SURequireFeedBundleIdentifier</key>
