@@ -47,6 +47,6 @@ Open the shared LotsOfFrames scheme on My Mac (Mac Catalyst). Debug builds use a
 
 ### Compatibility with Mac builds 13–16
 
-Builds through 1.3.0 (16) check the latest release of `walt11/lotsofframes-support`. The signed feed there points to the same ZIP as the [LotsOfFrames feed](https://github.com/walt11/LotsOfFrames/releases/latest/download/appcast.xml).
+Builds through 1.3.0 (16) check the latest release of `walt11/lotsofframes-support`. Keep the signed feed for 1.3.1 (17) there as the latest release. It points to the [1.3.1 release](https://github.com/walt11/LotsOfFrames/releases/tag/mac-1.3.1-17) in LotsOfFrames. Keep that ZIP at its original URL so older installations can upgrade.
 
-For the first approved release built with the new feed URL, publish on LotsOfFrames and verify the public download first. Then copy that exact signed `appcast.xml` to the support repository’s latest release and verify it with the public key from build 16. Leave that release and its referenced ZIP available so older installations can upgrade. Once installed, the new app checks LotsOfFrames directly. Later releases only need publishing on LotsOfFrames.
+Starting with 1.3.1 (17), the app checks the [LotsOfFrames feed](https://github.com/walt11/LotsOfFrames/releases/latest/download/appcast.xml) directly. Publish future Mac updates only on LotsOfFrames.
